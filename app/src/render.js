@@ -6,13 +6,25 @@ marked.setOptions({
   gfm: true,
 });
 
-function escapeHtml(str) {
-  return str
+export function escapeHtml(str) {
+  return String(str ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
+}
+
+/**
+ * 轻量 HTML 安全清洗：剥离 script/iframe/object/embed/style 标签与内联事件/javascript: 协议
+ */
+function sanitizeHtml(html) {
+  if (!html) return "";
+  return html
+    .replace(/<\s*(script|iframe|object|embed|style|form)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
+    .replace(/<\s*(script|iframe|object|embed|style|link|meta)[^>]*\/?\s*>/gi, "")
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/(href|src)\s*=\s*(['"]?)\s*javascript:[^'"\s>]*/gi, '$1=$2#');
 }
 
 /**
@@ -56,8 +68,8 @@ export function renderMathMarkdown(rawText) {
     }
   });
 
-  // 渲染 Markdown
-  let html = marked.parse(text);
+  // 渲染 Markdown 并进行 XSS 清洗
+  let html = sanitizeHtml(marked.parse(text));
 
   // 还原公式 HTML
   placeholders.forEach((rendered, idx) => {

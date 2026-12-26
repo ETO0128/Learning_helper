@@ -1,7 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { Browser } from "@capacitor/browser";
 
-const APP_VERSION = "2.3.1";
+const APP_VERSION = "2.4.0";
 const API_BASE = "https://study.01280309.xyz";
 const CODE_KEY = "lh_parent_app_code";
 
@@ -28,6 +28,7 @@ async function loadSummary(code) {
   try {
     const res = await fetch(`${API_BASE}/api/parent/summary`, {
       headers: code ? { "x-parent-code": code } : {},
+      signal: AbortSignal.timeout(15000),
     });
     const data = await res.json().catch(() => ({}));
 
@@ -198,6 +199,7 @@ async function askAi(presetText = "") {
         "Content-Type": "application/json",
         ...(code ? { "x-parent-code": code } : {}),
       },
+      signal: AbortSignal.timeout(40000),
       body: JSON.stringify({ messages: aiHistory.slice(0, -1) }),
     });
     const data = await res.json().catch(() => ({}));

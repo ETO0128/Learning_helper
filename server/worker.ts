@@ -1,10 +1,11 @@
-// Cloudflare Workers 云端转发、动态年级课标接口、多模型容灾与免安装家长看板
+// Cloudflare Workers 云端转发、动态年级课标接口、安全限流、多模型容灾与家长看板
 // 在 Cloudflare 后台 Settings -> Variables and Secrets 中配置：
 //   GEMINI_API_KEY  - 必填（Secret），Google AI Studio 申请的 API Key
-//   ACCESS_CODE     - 选填（Secret），学生端访问口令；不填则默认免口令
-//   PARENT_CODE     - 选填（Secret），家长端 /parent 看板查看口令（建议设置，如 4-6 位数字）
-// 在 Settings -> Bindings 中可选绑定一个免费 KV Namespace，变量名填：
-//   STUDY_KV        - 选填（KV Namespace），绑定后自动记录学习日报供 /parent 查看
+//   ACCESS_CODE     - 建议填（Secret），学生端内置暗码（例如 0309），防止外人蹭额度
+//   PARENT_CODE     - 建议填（Secret），家长端 /parent 看板查看口令
+//   DAILY_LIMIT     - 选填（Text），全站每日最大对话次数硬上限，默认 300
+// 在 Settings -> Bindings 中绑定免费 KV Namespace：
+//   STUDY_KV        - 选填（KV Namespace），用于学习日报、家长看板及限流/防爆破计数
 
 import skillsConfig from "../config/skills.json";
 import curriculumConfig from "../config/curriculum.json";
@@ -22,14 +23,34 @@ export interface Env {
   GEMINI_API_KEY?: string;
   ACCESS_CODE?: string;
   PARENT_CODE?: string;
+  DAILY_LIMIT?: string;
   STUDY_KV?: KVNamespaceLike;
 }
+
+const MAX_BODY_BYTES = 6 * 1024 * 1024; // 6MB 请求体硬上限
+const MAX_TEXT_CHARS = 4000; // 单条文本最大字数
+const MAX_IMAGES_PER_REQ = 3; // 单次请求最多图片数
+const ALLOWED_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/jpg",
+]);
+
+const SECURITY_HEADERS: Record<string, string> = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+};
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, x-access-code, x-parent-code",
 };
+
+// 内存级限流兜底（当未绑定 STUDY_KV 或同实例突发请求时生效）
+const memRateMap = new Map<string, { count: number; resetAt: number }>();
 
 interface ChatPart {
   text?: string;
@@ -76,16 +97,38 @@ function jsonResponse(data: unknown, status = 200): Response {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
+      ...SECURITY_HEADERS,
       ...CORS_HEADERS,
     },
   });
 }
 
+// 常量时间字符串比对，防时序侧信道
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i++) {
+    diff |= ab[i] ^ bb[i];
+  }
+  return diff === 0;
+}
+
+function getClientIp(req: Request): string {
+  return (
+    req.headers.get("CF-Connecting-IP") ||
+    req.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
+    "unknown"
+  );
+}
+
 function checkAccessCode(req: Request, env: Env): boolean {
   const expected = env.ACCESS_CODE?.trim();
   if (!expected) return true;
-  const provided = req.headers.get("x-access-code")?.trim();
-  return provided === expected;
+  const provided = req.headers.get("x-access-code")?.trim() || "";
+  return timingSafeEqualStr(provided, expected);
 }
 
 function getBeijingDateStrings(offsetDays = 0): { date: string; time: string } {
@@ -96,6 +139,154 @@ function getBeijingDateStrings(offsetDays = 0): { date: string; time: string } {
   const hh = String(now.getUTCHours()).padStart(2, "0");
   const mi = String(now.getUTCMinutes()).padStart(2, "0");
   return { date: `${yyyy}-${mm}-${dd}`, time: `${hh}:${mi}` };
+}
+
+// 单 IP 滑动窗口限流（默认每分钟 12 次）
+function checkIpRateLimit(ip: string, limitPerMin = 12): boolean {
+  const now = Date.now();
+  const entry = memRateMap.get(ip);
+  if (!entry || now > entry.resetAt) {
+    memRateMap.set(ip, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (entry.count >= limitPerMin) return false;
+  entry.count += 1;
+  return true;
+}
+
+// 全站每日总请求硬上限（防 API 账单被刷爆）
+async function checkAndIncDailyQuota(env: Env): Promise<{ ok: boolean; limit: number }> {
+  const limit = Math.max(10, parseInt(env.DAILY_LIMIT || "300", 10) || 300);
+  if (!env.STUDY_KV) return { ok: true, limit };
+  try {
+    const { date } = getBeijingDateStrings(0);
+    const key = `quota:${date}`;
+    const current = parseInt((await env.STUDY_KV.get(key)) || "0", 10) || 0;
+    if (current >= limit) {
+      return { ok: false, limit };
+    }
+    await env.STUDY_KV.put(key, String(current + 1), {
+      expirationTtl: 60 * 60 * 36,
+    });
+    return { ok: true, limit };
+  } catch {
+    return { ok: true, limit };
+  }
+}
+
+// 家长端口令防暴力破解（同一 IP 连续输错 5 次锁定 15 分钟）
+async function checkParentAuth(
+  req: Request,
+  env: Env,
+): Promise<{ ok: boolean; status: number; error?: string }> {
+  const expectedParent = env.PARENT_CODE?.trim();
+  if (!expectedParent) return { ok: true, status: 200 };
+
+  const ip = getClientIp(req);
+  const lockKey = `pfail:${ip}`;
+
+  if (env.STUDY_KV) {
+    try {
+      const fails = parseInt((await env.STUDY_KV.get(lockKey)) || "0", 10) || 0;
+      if (fails >= 5) {
+        return {
+          ok: false,
+          status: 429,
+          error: "口令输错次数过多，请 15 分钟后再试。",
+        };
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const provided = req.headers.get("x-parent-code")?.trim() || "";
+  if (timingSafeEqualStr(provided, expectedParent)) {
+    return { ok: true, status: 200 };
+  }
+
+  if (env.STUDY_KV && provided) {
+    try {
+      const fails = parseInt((await env.STUDY_KV.get(lockKey)) || "0", 10) || 0;
+      await env.STUDY_KV.put(lockKey, String(fails + 1), {
+        expirationTtl: 60 * 15,
+      });
+    } catch {
+      // ignore
+    }
+  }
+
+  return { ok: false, status: 401, error: "家长口令不正确，请重新输入。" };
+}
+
+// 校验并清洗聊天消息数组，防超大包与非法结构
+function sanitizeChatMessages(raw: unknown): {
+  ok: boolean;
+  error?: string;
+  messages: ChatMessage[];
+} {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return { ok: false, error: "还没有输入题目或问题。", messages: [] };
+  }
+
+  let totalImages = 0;
+  const cleaned: ChatMessage[] = [];
+
+  for (const item of raw.slice(-16)) {
+    if (!item || typeof item !== "object") continue;
+    const msg = item as ChatMessage;
+    const role = msg.role === "model" ? "model" : "user";
+    if (!Array.isArray(msg.parts)) continue;
+
+    const cleanParts: ChatPart[] = [];
+    for (const part of msg.parts) {
+      if (!part || typeof part !== "object") continue;
+      if (typeof part.text === "string") {
+        const t = part.text.trim();
+        if (t.length > MAX_TEXT_CHARS) {
+          return {
+            ok: false,
+            error: `单条消息过长（最多 ${MAX_TEXT_CHARS} 字），请精简后再发。`,
+            messages: [],
+          };
+        }
+        if (t) cleanParts.push({ text: t });
+      } else if (part.inlineData && typeof part.inlineData.data === "string") {
+        totalImages += 1;
+        if (totalImages > MAX_IMAGES_PER_REQ) {
+          return {
+            ok: false,
+            error: `单次对话最多携带 ${MAX_IMAGES_PER_REQ} 张图片，请新建对话或减少图片。`,
+            messages: [],
+          };
+        }
+        const mime = String(part.inlineData.mimeType || "image/jpeg").toLowerCase();
+        if (!ALLOWED_MIME_TYPES.has(mime)) {
+          return {
+            ok: false,
+            error: "仅支持 JPG / PNG / WebP 格式的图片。",
+            messages: [],
+          };
+        }
+        cleanParts.push({
+          inlineData: {
+            mimeType: mime === "image/jpg" ? "image/jpeg" : mime,
+            data: part.inlineData.data,
+          },
+        });
+      }
+    }
+
+    if (cleanParts.length > 0) {
+      cleaned.push({ role, parts: cleanParts });
+    }
+  }
+
+  if (cleaned.length === 0) {
+    return { ok: false, error: "消息内容为空。", messages: [] };
+  }
+
+  return { ok: true, messages: cleaned };
 }
 
 async function recordStudyActivity(
@@ -158,7 +349,6 @@ async function recordStudyActivity(
     });
     daily.entries = daily.entries.slice(0, 40);
 
-    // 保留 30 天
     await env.STUDY_KV.put(key, JSON.stringify(daily), {
       expirationTtl: 60 * 60 * 24 * 30,
     });
@@ -169,7 +359,7 @@ async function recordStudyActivity(
         JSON.stringify({
           updatedAt: `${date} ${time}`,
           grade: params.grade,
-          summary: params.learningContext.trim(),
+          summary: params.learningContext.trim().slice(0, 2000),
         }),
         { expirationTtl: 60 * 60 * 24 * 60 },
       );
@@ -247,8 +437,8 @@ function renderParentHtml(): string {
       <div class="card">
         <h2>AI 督学参谋（自动结合近 7 天记录）</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-          <button class="btn-ghost" id="btnTodaySummary" type="button" style="border:1px solid var(--border);background:#f8f9fb;color:var(--primary);border-radius:999px;padding:5px 12px;font-size:13px;cursor:pointer;">一键生成今日总结</button>
-          <button class="btn-ghost" id="btnGapAnalysis" type="button" style="border:1px solid var(--border);background:#f8f9fb;color:var(--primary);border-radius:999px;padding:5px 12px;font-size:13px;cursor:pointer;">分析近期知识漏洞</button>
+          <button id="btnTodaySummary" type="button" style="border:1px solid var(--border);background:#f8f9fb;color:var(--primary);border-radius:999px;padding:5px 12px;font-size:13px;cursor:pointer;">一键生成今日总结</button>
+          <button id="btnGapAnalysis" type="button" style="border:1px solid var(--border);background:#f8f9fb;color:var(--primary);border-radius:999px;padding:5px 12px;font-size:13px;cursor:pointer;">分析近期知识漏洞</button>
         </div>
         <div id="aiChatLog" style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;"></div>
         <div class="auth-row">
@@ -259,7 +449,7 @@ function renderParentHtml(): string {
 
       <div class="card">
         <h2>今日提问记录摘要</h2>
-        <div id="entriesBox">今天还没有开始学习哦。</div>
+        <div id="entriesBox">今天还没有开始学习。</div>
       </div>
     </div>
   </div>
@@ -270,6 +460,8 @@ function renderParentHtml(): string {
     const errMsg = document.getElementById("errMsg");
     const loginCard = document.getElementById("loginCard");
     const board = document.getElementById("board");
+
+    function esc(s) { return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
 
     async function loadSummary(code) {
       errMsg.textContent = "";
@@ -301,7 +493,7 @@ function renderParentHtml(): string {
         data.last7Days.forEach(d => {
           const el = document.createElement("div");
           el.className = "day" + (d.count > 0 ? " active" : "");
-          el.innerHTML = "<div>" + d.date.slice(5) + "</div><div>" + d.count + "轮</div>";
+          el.innerHTML = "<div>" + esc(d.date.slice(5)) + "</div><div>" + Number(d.count) + "轮</div>";
           daysGrid.appendChild(el);
         });
 
@@ -316,8 +508,8 @@ function renderParentHtml(): string {
         } else {
           entriesBox.innerHTML = data.today.entries.map(e => {
             const statusMap = { weak: "卡壳", improved: "有进步", mastered: "已掌握" };
-            const badge = e.topic ? '<span class="tag">' + e.topic + (e.status ? " · " + (statusMap[e.status] || e.status) : "") + '</span>' : "";
-            return '<div class="entry"><div class="entry-meta">' + e.time + ' · ' + e.grade + ' · ' + e.skillName + (e.hasImage ? ' · 📷拍题' : '') + badge + '</div><div>' + e.question.replace(/</g, "&lt;") + '</div></div>';
+            const badge = e.topic ? '<span class="tag">' + esc(e.topic) + (e.status ? " · " + esc(statusMap[e.status] || e.status) : "") + '</span>' : "";
+            return '<div class="entry"><div class="entry-meta">' + esc(e.time) + ' · ' + esc(e.grade) + ' · ' + esc(e.skillName) + (e.hasImage ? ' · 拍题' : '') + badge + '</div><div>' + esc(e.question) + '</div></div>';
           }).join("");
         }
       } catch {
@@ -329,12 +521,7 @@ function renderParentHtml(): string {
     codeInput.addEventListener("keydown", (e) => { if (e.key === "Enter") loadSummary(codeInput.value.trim()); });
 
     const saved = localStorage.getItem("lh_parent_code") || "";
-    if (saved) {
-      codeInput.value = saved;
-      loadSummary(saved);
-    } else {
-      loadSummary("");
-    }
+    if (saved) { codeInput.value = saved; loadSummary(saved); } else { loadSummary(""); }
 
     const aiChatLog = document.getElementById("aiChatLog");
     const aiInput = document.getElementById("aiInput");
@@ -345,7 +532,7 @@ function renderParentHtml(): string {
       aiChatLog.innerHTML = aiHistory.map(m => {
         const bg = m.role === "user" ? "#edf2ff" : "#f8f9fb";
         const align = m.role === "user" ? "flex-end" : "flex-start";
-        return '<div style="align-self:' + align + ';max-width:92%;background:' + bg + ';padding:9px 12px;border-radius:10px;font-size:14px;white-space:pre-wrap;">' + m.text.replace(/</g, "&lt;") + '</div>';
+        return '<div style="align-self:' + align + ';max-width:92%;background:' + bg + ';padding:9px 12px;border-radius:10px;font-size:14px;white-space:pre-wrap;">' + esc(m.text) + '</div>';
       }).join("");
     }
 
@@ -448,23 +635,14 @@ export default {
             404,
           );
         }
-        const headers = new Headers();
-        headers.set(
-          "Content-Type",
-          "application/vnd.android.package-archive",
-        );
-        headers.set(
-          "Content-Disposition",
-          `attachment; filename="${fileName}"`,
-        );
+        const headers = new Headers(SECURITY_HEADERS);
+        headers.set("Content-Type", "application/vnd.android.package-archive");
+        headers.set("Content-Disposition", `attachment; filename="${fileName}"`);
         const len = upstream.headers.get("content-length");
         if (len) headers.set("Content-Length", len);
         return new Response(upstream.body, { status: 200, headers });
       } catch {
-        return jsonResponse(
-          { error: "下载服务暂时繁忙，请稍后再试。" },
-          502,
-        );
+        return jsonResponse({ error: "下载服务暂时繁忙，请稍后再试。" }, 502);
       }
     }
 
@@ -472,24 +650,29 @@ export default {
     if (url.pathname === "/parent" && req.method === "GET") {
       return new Response(renderParentHtml(), {
         status: 200,
-        headers: { "Content-Type": "text/html; charset=utf-8" },
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          ...SECURITY_HEADERS,
+        },
       });
     }
 
-    // 3. 家长看板数据接口
+    // 3. 家长看板数据接口（带防暴力破解保护）
     if (url.pathname === "/api/parent/summary" && req.method === "GET") {
-      const expectedParent = env.PARENT_CODE?.trim();
-      if (expectedParent) {
-        const provided = req.headers.get("x-parent-code")?.trim();
-        if (provided !== expectedParent) {
-          return jsonResponse({ error: "家长口令不正确，请重新输入。" }, 401);
-        }
+      const auth = await checkParentAuth(req, env);
+      if (!auth.ok) {
+        return jsonResponse({ error: auth.error }, auth.status);
       }
 
       if (!env.STUDY_KV) {
         return jsonResponse({
           kvBound: false,
-          today: { date: getBeijingDateStrings(0).date, count: 0, lastActive: "", entries: [] },
+          today: {
+            date: getBeijingDateStrings(0).date,
+            count: 0,
+            lastActive: "",
+            entries: [],
+          },
           last7Days: [],
           weakness: null,
         });
@@ -526,22 +709,28 @@ export default {
       });
     }
 
-    // 3.5 家长端 AI 督学参谋对话接口（自动注入近 7 天学习记录与薄弱点）
+    // 3.5 家长端 AI 督学参谋对话接口（带防爆破 + 频率限制 + 每日配额保护）
     if (url.pathname === "/api/parent/chat" && req.method === "POST") {
-      const expectedParent = env.PARENT_CODE?.trim();
-      if (expectedParent) {
-        const provided = req.headers.get("x-parent-code")?.trim();
-        if (provided !== expectedParent) {
-          return jsonResponse({ error: "家长口令不正确，请重新输入。" }, 401);
-        }
+      const auth = await checkParentAuth(req, env);
+      if (!auth.ok) {
+        return jsonResponse({ error: auth.error }, auth.status);
+      }
+
+      if (!checkIpRateLimit(`parent:${getClientIp(req)}`, 10)) {
+        return jsonResponse({ error: "提问太快了，请稍等几秒再试。" }, 429);
+      }
+
+      const quota = await checkAndIncDailyQuota(env);
+      if (!quota.ok) {
+        return jsonResponse(
+          { error: `今日全站调用已达保护上限（${quota.limit} 次），明天自动恢复。` },
+          429,
+        );
       }
 
       const apiKey = env.GEMINI_API_KEY?.trim();
       if (!apiKey) {
-        return jsonResponse(
-          { error: "云端尚未配置 GEMINI_API_KEY。" },
-          500,
-        );
+        return jsonResponse({ error: "云端尚未配置 GEMINI_API_KEY。" }, 500);
       }
 
       let body: { messages?: Array<{ role: "user" | "model"; text: string }> };
@@ -558,7 +747,6 @@ export default {
         return jsonResponse({ error: "请输入想询问的问题。" }, 400);
       }
 
-      // 从 KV 拉取近 7 天详细学习记录与最新薄弱点作为上下文
       const contextLines: string[] = [];
       if (env.STUDY_KV) {
         const weaknessRaw = await env.STUDY_KV.get("latest:weakness");
@@ -587,7 +775,9 @@ export default {
                 `  - ${e.time} [${e.skillName}] ${e.question}${e.topic ? `（知识点:${e.topic}/${e.status || ""}）` : ""}`,
             )
             .join("\n");
-          dayLogs.push(`${date}（共 ${d.count} 轮，最近活跃 ${d.lastActive}）：\n${samples}`);
+          dayLogs.push(
+            `${date}（共 ${d.count} 轮，最近活跃 ${d.lastActive}）：\n${samples}`,
+          );
         }
         contextLines.push(
           dayLogs.length > 0
@@ -596,7 +786,7 @@ export default {
         );
       } else {
         contextLines.push(
-          "【提示】云端尚未绑定 STUDY_KV 存储，目前无法读取历史学习记录，请提醒家长先在 Cloudflare 绑定 STUDY_KV。",
+          "【提示】云端尚未绑定 STUDY_KV 存储，目前无法读取历史学习记录。",
         );
       }
 
@@ -604,14 +794,14 @@ export default {
 请严格基于下方【近 7 天真实学习记录】与【最新薄弱点掌握度】如实回答，不要编造不存在的学习记录：
 1. 语言平实、克制、不贩卖焦虑，适合家长在手机上快速阅读（短段落、分点、抓重点）。
 2. 总结时先客观肯定孩子已付出的努力和有进步的地方，再精准点出最需要优先补的 1–3 个知识漏洞或学习习惯问题。
-3. 给出具体、可落地的家庭督促或沟通建议（避免空洞说教，尽量具体到“今晚可以怎么问一句”或“接下来重点练哪类题”）。
+3. 给出具体、可落地的家庭督促或沟通建议。
 4. 尽量使用纯文本分点，不要输出复杂公式源码。
 
 ${contextLines.join("\n\n")}`;
 
       const contents = inputMsgs.slice(-12).map((m) => ({
         role: m.role === "model" ? "model" : "user",
-        parts: [{ text: String(m.text || "") }],
+        parts: [{ text: String(m.text || "").slice(0, MAX_TEXT_CHARS) }],
       }));
 
       const rawQueue = [
@@ -707,12 +897,37 @@ ${contextLines.join("\n\n")}`;
       });
     }
 
-    // 6. Gemini 对话转发接口
+    // 6. 学生端 Gemini 对话转发接口（暗码校验 + 频率限制 + 每日限额 + 请求体积校验）
     if (url.pathname === "/api/chat" && req.method === "POST") {
       if (!checkAccessCode(req, env)) {
         return jsonResponse(
           { error: "访问口令不对，请点右上角设置检查口令。" },
           401,
+        );
+      }
+
+      const contentLen = parseInt(req.headers.get("content-length") || "0", 10);
+      if (contentLen > MAX_BODY_BYTES) {
+        return jsonResponse(
+          { error: "发送内容过大（图片可能太多或太大），请减少图片后重试。" },
+          413,
+        );
+      }
+
+      if (!checkIpRateLimit(`student:${getClientIp(req)}`, 12)) {
+        return jsonResponse(
+          { error: "发送太快了，请稍等几秒钟再发。" },
+          429,
+        );
+      }
+
+      const quota = await checkAndIncDailyQuota(env);
+      if (!quota.ok) {
+        return jsonResponse(
+          {
+            error: `今天的学习对话已达每日保护上限（${quota.limit} 次），明天自动恢复。`,
+          },
+          429,
         );
       }
 
@@ -734,10 +949,11 @@ ${contextLines.join("\n\n")}`;
         return jsonResponse({ error: "请求格式不对，请重试。" }, 400);
       }
 
-      const messages = Array.isArray(body.messages) ? body.messages : [];
-      if (messages.length === 0) {
-        return jsonResponse({ error: "还没有输入题目或问题。" }, 400);
+      const sanitized = sanitizeChatMessages(body.messages);
+      if (!sanitized.ok) {
+        return jsonResponse({ error: sanitized.error }, 400);
       }
+      const trimmedMessages = sanitized.messages;
 
       const grade =
         body.grade && grades.includes(body.grade)
@@ -745,7 +961,9 @@ ${contextLines.join("\n\n")}`;
           : skillsConfig.defaultGrade;
 
       const curriculumText =
-        body.customCurriculum?.trim() || outlines[grade]?.trim() || "";
+        body.customCurriculum?.trim().slice(0, 3000) ||
+        outlines[grade]?.trim() ||
+        "";
 
       const skill =
         skillsConfig.skills.find((s) => s.id === body.skillId) ??
@@ -772,18 +990,17 @@ ${contextLines.join("\n\n")}`;
 
       if (body.learningContext && body.learningContext.trim()) {
         promptSections.push(
-          `【学生历史薄弱点与掌握度缓存（解题时请优先倾向于用其中易错的知识点/方法来强化练习）】\n${body.learningContext.trim()}`,
+          `【学生历史薄弱点与掌握度缓存（解题时请优先倾向于用其中易错的知识点/方法来强化练习）】\n${body.learningContext.trim().slice(0, 2000)}`,
         );
       }
 
       if (body.hardProblemsContext && body.hardProblemsContext.trim()) {
         promptSections.push(
-          `【学生收录的真实难题母题库（用于参照命题骨架出受控变式与拔高，严禁凭空瞎编伪难题）】\n${body.hardProblemsContext.trim()}`,
+          `【学生收录的真实难题母题库（用于参照命题骨架出受控变式与拔高，严禁凭空瞎编伪难题）】\n${body.hardProblemsContext.trim().slice(0, 3000)}`,
         );
       }
 
       const fullSystemPrompt = promptSections.join("\n\n");
-      const trimmedMessages = messages.slice(-16);
 
       const rawQueue = body.usePro
         ? [

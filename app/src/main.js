@@ -36,7 +36,7 @@ import {
   saveMistake,
   upsertSession,
 } from "./storage.js";
-import { renderMathMarkdown } from "./render.js";
+import { escapeHtml, renderMathMarkdown } from "./render.js";
 
 const STORAGE_KEYS = {
   apiBase: "mt_api_base",
@@ -235,8 +235,8 @@ function renderChat() {
     const card = document.createElement("div");
     card.className = "welcome-card";
     card.innerHTML = `
-      <div class="welcome-title">${active.name} · ${state.grade}</div>
-      <div class="welcome-desc">${active.description}</div>
+      <div class="welcome-title">${escapeHtml(active.name)} · ${escapeHtml(state.grade)}</div>
+      <div class="welcome-desc">${escapeHtml(active.description)}</div>
       <div class="welcome-tip">支持拍照发题、查手写草稿、直接问课内知识点，所有对话会自动保存在左上角历史记录中。</div>
     `;
     els.chatArea.appendChild(card);
@@ -251,8 +251,8 @@ function renderChat() {
       warmup.className = "quick-card accent";
       warmup.innerHTML = `
         <div class="quick-card-info">
-          <div class="quick-card-title">薄弱点热身：${topWeak.topic}</div>
-          <div class="quick-card-sub">上次易错：${topWeak.issue}</div>
+          <div class="quick-card-title">薄弱点热身：${escapeHtml(topWeak.topic)}</div>
+          <div class="quick-card-sub">上次易错：${escapeHtml(topWeak.issue)}</div>
         </div>
       `;
       const btn = document.createElement("button");
@@ -399,7 +399,7 @@ function renderChat() {
       if (msg.subjectMismatch && index === state.messages.length - 1) {
         const alertBar = document.createElement("div");
         alertBar.className = "subject-alert";
-        alertBar.innerHTML = `<span>检测到切换至「${msg.subjectMismatch.to}」（当前为「${msg.subjectMismatch.from}」对话）</span>`;
+        alertBar.innerHTML = `<span>检测到切换至「${escapeHtml(msg.subjectMismatch.to)}」（当前为「${escapeHtml(msg.subjectMismatch.from)}」对话）</span>`;
         const moveBtn = document.createElement("button");
         moveBtn.type = "button";
         moveBtn.className = "pill-btn primary";
@@ -462,7 +462,9 @@ function clearPendingImage() {
 async function fetchRemoteConfig() {
   if (!state.apiBase) return false;
   try {
-    const res = await fetch(`${state.apiBase}/api/config`);
+    const res = await fetch(`${state.apiBase}/api/config`, {
+      signal: AbortSignal.timeout(15000),
+    });
     if (!res.ok) return false;
     const data = await res.json();
     if (data.appTitle) {
@@ -563,6 +565,7 @@ async function sendMessage(overrideText = "") {
     const res = await fetch(`${state.apiBase}/api/chat`, {
       method: "POST",
       headers,
+      signal: AbortSignal.timeout(45000),
       body: JSON.stringify({
         skillId: state.activeSkillId,
         grade: state.grade,
@@ -795,12 +798,12 @@ function renderVaultModal() {
       const isMastered = item.weight <= 0.4;
       card.innerHTML = `
         <div class="vault-item-head">
-          <strong style="color:var(--text);font-size:14px;">[${item.subject || "综合"}] ${item.topic}</strong>
+          <strong style="color:var(--text);font-size:14px;">[${escapeHtml(item.subject || "综合")}] ${escapeHtml(item.topic)}</strong>
           <span class="badge ${isMastered ? "badge-ok" : "badge-weak"}">
-            ${isMastered ? "已掌握 · 低频复习" : `待巩固 · 权重 ${item.weight}/5`}
+            ${isMastered ? "已掌握 · 低频复习" : `待巩固 · 权重 ${Number(item.weight)}/5`}
           </span>
         </div>
-        <div style="font-size:13px;color:var(--muted);margin-bottom:8px;">易错/卡壳点：${item.issue}</div>
+        <div style="font-size:13px;color:var(--muted);margin-bottom:8px;">易错/卡壳点：${escapeHtml(item.issue)}</div>
       `;
 
       const row = document.createElement("div");
@@ -880,10 +883,10 @@ function renderVaultModal() {
       card.className = "vault-item";
       card.innerHTML = `
         <div class="vault-item-head">
-          <strong style="color:var(--text);font-size:13.5px;">[${item.subject || "综合"}] ${item.topic}</strong>
-          <span>${item.grade || ""}</span>
+          <strong style="color:var(--text);font-size:13.5px;">[${escapeHtml(item.subject || "综合")}] ${escapeHtml(item.topic)}</strong>
+          <span>${escapeHtml(item.grade || "")}</span>
         </div>
-        <div style="font-size:13.5px;color:var(--text-secondary);white-space:pre-wrap;margin-bottom:8px;">${item.content}</div>
+        <div style="font-size:13.5px;color:var(--text-secondary);white-space:pre-wrap;margin-bottom:8px;">${escapeHtml(item.content)}</div>
       `;
 
       const row = document.createElement("div");
@@ -1017,6 +1020,16 @@ els.cameraBtn.addEventListener("click", async () => {
 els.fileInput.addEventListener("change", async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
+  if (!file.type.startsWith("image/")) {
+    alert("请选择图片文件（JPG / PNG / WebP）");
+    clearPendingImage();
+    return;
+  }
+  if (file.size > 15 * 1024 * 1024) {
+    alert("图片太大（超过 15MB），请重新拍摄或裁剪后再试");
+    clearPendingImage();
+    return;
+  }
   try {
     const compressed = await compressImage(file);
     state.pendingImage = compressed;
