@@ -182,88 +182,109 @@ export default {
       }
 
       const fullSystemPrompt = promptSections.join("\n\n");
-      const model = skillsConfig.defaultModel;
-      const thinkingLevel = body.usePro ? "high" : "low";
-
       const trimmedMessages = messages.slice(-16);
-      const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
-      try {
-        const geminiRes = await fetch(geminiUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": apiKey,
-          },
-          body: JSON.stringify({
-            systemInstruction: {
-              parts: [{ text: fullSystemPrompt }],
-            },
-            contents: trimmedMessages,
-            generationConfig: {
-              temperature: 0.4,
-              maxOutputTokens: 2048,
-              thinkingConfig: {
-                thinkingLevel,
-              },
-            },
-          }),
-        });
+      const rawQueue = body.usePro
+        ? [
+            skillsConfig.proModel,
+            skillsConfig.defaultModel,
+            ...(skillsConfig.fallbackModels ?? []),
+          ]
+        : [
+            skillsConfig.defaultModel,
+            ...(skillsConfig.fallbackModels ?? []),
+          ];
+      const modelQueue = [...new Set(rawQueue.filter(Boolean))];
 
-        const geminiData = (await geminiRes.json()) as {
-          candidates?: Array<{
-            content?: { parts?: Array<{ text?: string; thought?: boolean }> };
-          }>;
+      let lastStatus = 502;
+      for (const model of modelQueue) {
+        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+        const generationConfig: Record<string, unknown> = {
+          temperature: 0.4,
+          maxOutputTokens: 2048,
         };
+        if (model.startsWith("gemini-4")) {
+          generationConfig.thinkingConfig = {
+            thinkingLevel: body.usePro ? "high" : "low",
+          };
+        }
 
-        if (!geminiRes.ok) {
-          console.error("Gemini API error:", geminiRes.status, geminiData);
-          if (geminiRes.status === 429) {
+        try {
+          const geminiRes = await fetch(geminiUrl, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey,
+            },
+            body: JSON.stringify({
+              systemInstruction: {
+                parts: [{ text: fullSystemPrompt }],
+              },
+              contents: trimmedMessages,
+              generationConfig,
+            }),
+            signal: AbortSignal.timeout(15000),
+          });
+
+          lastStatus = geminiRes.status;
+          if (!geminiRes.ok) {
+            console.error(
+              `Gemini API error (${model}):`,
+              geminiRes.status,
+              await geminiRes.text().catch(() => ""),
+            );
+            // 503/429/404/400/5xx 自动切下一个备用模型重试
+            continue;
+          }
+
+          const geminiData = (await geminiRes.json()) as {
+            candidates?: Array<{
+              content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+            }>;
+          };
+
+          const candidate = geminiData?.candidates?.[0];
+          const parts = candidate?.content?.parts ?? [];
+          const reply = parts
+            .filter((p) => !p.thought)
+            .map((p) => p.text ?? "")
+            .join("")
+            .trim();
+
+          if (!reply) {
             return jsonResponse(
-              { error: "小助手刚才太忙了，等 10 秒钟再发一次试试吧！" },
-              429,
+              {
+                error:
+                  "小助手没有看清这道题，可以换个角度拍清楚再发一次吗？",
+              },
+              200,
             );
           }
-          return jsonResponse(
-            {
-              error: `小助手暂时连不上（状态码 ${geminiRes.status}），请稍后再试。`,
-            },
-            502,
-          );
+
+          return jsonResponse({
+            reply,
+            model,
+            grade,
+            skillId: skill.id,
+          });
+        } catch (err) {
+          console.error(`Fetch Gemini failed (${model}):`, err);
+          continue;
         }
+      }
 
-        const candidate = geminiData?.candidates?.[0];
-        const parts = candidate?.content?.parts ?? [];
-        const reply = parts
-          .filter((p) => !p.thought)
-          .map((p) => p.text ?? "")
-          .join("")
-          .trim();
-
-        if (!reply) {
-          return jsonResponse(
-            {
-              error:
-                "小助手没有看清这道题，可以换个角度拍清楚再发一次吗？",
-            },
-            200,
-          );
-        }
-
-        return jsonResponse({
-          reply,
-          model,
-          grade,
-          thinkingLevel,
-          skillId: skill.id,
-        });
-      } catch (err) {
-        console.error("Fetch Gemini failed:", err);
+      if (lastStatus === 429) {
         return jsonResponse(
-          { error: "网络有点卡顿，请稍后再试一次。" },
-          502,
+          { error: "小助手刚才太忙了，等 10 秒钟再发一次试试吧！" },
+          429,
         );
       }
+      return jsonResponse(
+        {
+          error: `小助手暂时连不上（状态码 ${lastStatus}），请稍后再试一次。`,
+        },
+        502,
+      );
     }
 
     return jsonResponse({ error: "Not Found" }, 404);
