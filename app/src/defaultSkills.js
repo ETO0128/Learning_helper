@@ -28,6 +28,13 @@ export const DEFAULT_SKILLS = [
     placeholder: "拍一道题发给我，或者说说卡在哪儿了...",
   },
   {
+    id: "concept_lesson",
+    name: "课内知识点精讲",
+    shortName: "知识点精讲",
+    description: "系统预习或复习某个课内知识点，讲透原理、配典型例题并支持拓展",
+    placeholder: "想学或复习哪个知识点？比如：分数乘法、圆的面积、比例尺、一般过去时...",
+  },
+  {
     id: "basics_repair",
     name: "听不懂·讲基础",
     shortName: "讲基础",
