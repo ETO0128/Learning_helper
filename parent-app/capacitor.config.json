@@ -1,0 +1,8 @@
+{
+  "appId": "com.family.learninghelper.parent",
+  "appName": "家长督促看板",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

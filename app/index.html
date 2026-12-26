@@ -85,15 +85,21 @@
       </footer>
     </div>
 
-    <!-- 左侧历史对话抽屉 -->
+    <!-- 左侧历史对话抽屉（按模块归档） -->
     <div class="drawer-backdrop hidden" id="historyDrawer">
       <aside class="drawer-panel">
         <div class="drawer-header">
-          <h2>历史对话</h2>
+          <h2>历史对话归档</h2>
           <button class="close-btn" data-close="historyDrawer" type="button">关闭</button>
         </div>
+        <div class="drawer-tabs" id="historyFilterBar"></div>
         <div class="drawer-body" id="historyList"></div>
       </aside>
+    </div>
+
+    <!-- 图片全屏放大预览 -->
+    <div class="lightbox hidden" id="imageLightbox">
+      <img id="lightboxImg" alt="图片放大预览" />
     </div>
 
     <!-- 知识库弹窗：错题本 / 薄弱点 / 难题母题库 -->

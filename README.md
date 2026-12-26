@@ -47,3 +47,16 @@
 - **修改教学风格、Prompt 或新增 Skill**：直接在 GitHub 网页上编辑 `config/skills.json` 保存。
 - **按学校教材版本微调某年级大纲**：直接在 GitHub 网页上编辑 `config/curriculum.json` 保存。
 - Cloudflare Workers 会在几秒内自动重新部署，弟弟下次打开 App 自动同步最新配置，无需重装 APK。
+
+---
+
+## 开启免安装「家长督促看板」（可选，免费 30 秒配置）
+
+1. 在 Cloudflare 左侧进入 **Storage & Databases → KV**，新建一个 Namespace（名字随便填，如 `study_logs`）。
+2. 回到 `math-tutor-api` Worker → **Settings → Bindings → Add → KV Namespace**：
+   - Variable name 填：**`STUDY_KV`**
+   - KV namespace 选择刚建的 `study_logs`，点保存。
+3. 在 **Settings → Variables and Secrets** 新增一条 Secret：
+   - 名称：**`PARENT_CODE`**
+   - 值：给爸妈设一个简单的查看口令（比如 4 位数字），保存。
+4. 爸妈在微信里打开并收藏 **`https://study.01280309.xyz/parent`**，输一次口令即可随时查看今日学习轮次、近 7 天活跃情况、今日提问摘要与薄弱点进展。

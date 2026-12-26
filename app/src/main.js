@@ -51,6 +51,8 @@ const state = {
   grade: localStorage.getItem(STORAGE_KEYS.grade) || DEFAULT_GRADE,
   skills: [...DEFAULT_SKILLS],
   activeSkillId: DEFAULT_SKILLS[0].id,
+  historyFilterSkillId: DEFAULT_SKILLS[0].id,
+  moduleDrafts: {}, // { [skillId]: { sessionId, messages } } 实现 4 模块独立上下文不串台
   usePro: false,
   vaultTab: "mistakes", // 'mistakes' | 'weakness' | 'hard'
   messages: [],
@@ -76,7 +78,10 @@ const els = {
   vaultBtn: document.getElementById("vaultBtn"),
   settingsBtn: document.getElementById("settingsBtn"),
   historyDrawer: document.getElementById("historyDrawer"),
+  historyFilterBar: document.getElementById("historyFilterBar"),
   historyList: document.getElementById("historyList"),
+  imageLightbox: document.getElementById("imageLightbox"),
+  lightboxImg: document.getElementById("lightboxImg"),
   vaultModal: document.getElementById("vaultModal"),
   vaultBody: document.getElementById("vaultBody"),
   tabMistakesBtn: document.getElementById("tabMistakesBtn"),
@@ -116,6 +121,28 @@ function renderGradeSelect() {
   });
 }
 
+function switchSkillModule(targetSkillId) {
+  if (!targetSkillId || targetSkillId === state.activeSkillId) return;
+  // 保存当前模块的对话草稿
+  state.moduleDrafts[state.activeSkillId] = {
+    sessionId: state.sessionId,
+    messages: state.messages,
+  };
+  state.activeSkillId = targetSkillId;
+  // 恢复目标模块的独立上下文
+  const saved = state.moduleDrafts[targetSkillId];
+  if (saved) {
+    state.sessionId = saved.sessionId;
+    state.messages = saved.messages;
+  } else {
+    state.sessionId = createSessionId();
+    state.messages = [];
+  }
+  clearPendingImage();
+  renderSkillBar();
+  renderChat();
+}
+
 function renderSkillBar() {
   els.skillBar.innerHTML = "";
   state.skills.forEach((skill) => {
@@ -125,10 +152,7 @@ function renderSkillBar() {
     btn.textContent = skill.shortName || skill.name;
     btn.title = skill.description;
     btn.addEventListener("click", () => {
-      state.activeSkillId = skill.id;
-      renderSkillBar();
-      els.messageInput.placeholder = skill.placeholder || "输入问题...";
-      if (state.messages.length === 0) renderChat();
+      switchSkillModule(skill.id);
     });
     els.skillBar.appendChild(btn);
   });
@@ -139,8 +163,7 @@ function renderSkillBar() {
 }
 
 function triggerPractice(topic, customPrompt) {
-  state.activeSkillId = "practice_review";
-  renderSkillBar();
+  switchSkillModule("practice_review");
   if (topic) markSessionPracticed(topic);
   const promptText =
     customPrompt ||
@@ -230,6 +253,11 @@ function renderChat() {
       img.src = msg.imageDataUrl;
       img.className = "msg-img";
       img.alt = "题目图片";
+      img.style.cursor = "zoom-in";
+      img.addEventListener("click", () => {
+        els.lightboxImg.src = msg.imageDataUrl;
+        els.imageLightbox.classList.remove("hidden");
+      });
       bubble.appendChild(img);
     } else if (msg.hasImage) {
       const tag = document.createElement("div");
@@ -500,12 +528,31 @@ async function sendMessage(overrideText = "") {
 /* ==================== 历史对话抽屉 ==================== */
 
 function renderHistoryDrawer() {
-  const sessions = loadSessions();
+  const allSessions = loadSessions();
+
+  // 渲染 4 个模块归档标签
+  els.historyFilterBar.innerHTML = "";
+  state.skills.forEach((sk) => {
+    const count = allSessions.filter((s) => (s.skillId || "tutor") === sk.id).length;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `drawer-tab${state.historyFilterSkillId === sk.id ? " active" : ""}`;
+    btn.textContent = `${sk.shortName || sk.name} (${count})`;
+    btn.addEventListener("click", () => {
+      state.historyFilterSkillId = sk.id;
+      renderHistoryDrawer();
+    });
+    els.historyFilterBar.appendChild(btn);
+  });
+
+  const sessions = allSessions.filter(
+    (s) => (s.skillId || "tutor") === state.historyFilterSkillId,
+  );
   els.historyList.innerHTML = "";
 
   if (sessions.length === 0) {
     els.historyList.innerHTML =
-      '<p class="hint-text">暂无历史对话。每次学习对话结束后都会自动保存在这里。</p>';
+      '<p class="hint-text">当前模块暂无历史对话归档。</p>';
     return;
   }
 
@@ -543,16 +590,26 @@ function renderHistoryDrawer() {
     item.appendChild(title);
     item.appendChild(meta);
     item.addEventListener("click", () => {
+      const targetSkill =
+        s.skillId && state.skills.some((sk) => sk.id === s.skillId)
+          ? s.skillId
+          : state.skills[0].id;
+      state.moduleDrafts[state.activeSkillId] = {
+        sessionId: state.sessionId,
+        messages: state.messages,
+      };
+      state.activeSkillId = targetSkill;
       state.sessionId = s.id;
       state.messages = s.messages.map((m) => ({ ...m }));
+      state.moduleDrafts[targetSkill] = {
+        sessionId: state.sessionId,
+        messages: state.messages,
+      };
       if (s.grade && state.grades.includes(s.grade)) {
         state.grade = s.grade;
         renderGradeSelect();
       }
-      if (s.skillId && state.skills.some((sk) => sk.id === s.skillId)) {
-        state.activeSkillId = s.skillId;
-        renderSkillBar();
-      }
+      renderSkillBar();
       els.historyDrawer.classList.add("hidden");
       renderChat();
     });
@@ -564,6 +621,10 @@ function renderHistoryDrawer() {
 function startNewChat() {
   state.sessionId = createSessionId();
   state.messages = [];
+  state.moduleDrafts[state.activeSkillId] = {
+    sessionId: state.sessionId,
+    messages: state.messages,
+  };
   clearPendingImage();
   renderChat();
 }
@@ -829,8 +890,14 @@ els.messageInput.addEventListener("keydown", (e) => {
 });
 
 els.historyBtn.addEventListener("click", () => {
+  state.historyFilterSkillId = state.activeSkillId;
   renderHistoryDrawer();
   els.historyDrawer.classList.remove("hidden");
+});
+
+els.imageLightbox.addEventListener("click", () => {
+  els.imageLightbox.classList.add("hidden");
+  els.lightboxImg.src = "";
 });
 
 els.historyDrawer.addEventListener("click", (e) => {

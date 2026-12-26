@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>家长督促看板</title>
+    <style>
+      :root {
+        --bg: #f4f5f7;
+        --card: #ffffff;
+        --text: #18181b;
+        --muted: #71717a;
+        --primary: #3b5bdb;
+        --soft: #edf2ff;
+        --border: rgba(15, 23, 42, 0.08);
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+        font-size: 16px;
+        line-height: 1.6;
+      }
+      .wrap {
+        max-width: 640px;
+        margin: 0 auto;
+        padding: calc(14px + env(safe-area-inset-top)) 14px calc(24px + env(safe-area-inset-bottom));
+      }
+      .head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 14px;
+      }
+      h1 { font-size: 20px; margin: 0; }
+      .head-btns { display: flex; gap: 8px; }
+      .btn-ghost {
+        border: 1px solid var(--border);
+        background: var(--card);
+        color: var(--text);
+        border-radius: 10px;
+        padding: 6px 12px;
+        font-size: 14px;
+        cursor: pointer;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 16px;
+        margin-bottom: 12px;
+        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+      }
+      .card h2 { font-size: 15.5px; margin: 0 0 12px; }
+      .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+      .stat {
+        background: #f8f9fb;
+        border-radius: 12px;
+        padding: 12px 6px;
+        text-align: center;
+      }
+      .stat-num { font-size: 22px; font-weight: 700; color: var(--primary); }
+      .stat-label { font-size: 12px; color: var(--muted); margin-top: 2px; }
+      .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-top: 10px; }
+      .day {
+        background: #f8f9fb;
+        border-radius: 8px;
+        padding: 8px 2px;
+        text-align: center;
+        font-size: 12px;
+      }
+      .day.active { background: var(--soft); color: var(--primary); font-weight: 600; }
+      .weak-box {
+        white-space: pre-wrap;
+        font-size: 14px;
+        color: #3f3f46;
+        background: #f8f9fb;
+        padding: 12px;
+        border-radius: 12px;
+      }
+      .entry { padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 14.5px; }
+      .entry:last-child { border-bottom: none; padding-bottom: 0; }
+      .entry-meta { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
+      .tag {
+        display: inline-block;
+        padding: 1px 8px;
+        border-radius: 999px;
+        font-size: 11.5px;
+        background: var(--soft);
+        color: var(--primary);
+        margin-left: 6px;
+      }
+      .auth-row { display: flex; gap: 8px; }
+      input {
+        flex: 1;
+        padding: 11px 12px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        font-size: 16px;
+      }
+      .btn-primary {
+        border: none;
+        background: var(--primary);
+        color: #fff;
+        border-radius: 10px;
+        padding: 11px 18px;
+        font-size: 15px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .err { color: #e03131; font-size: 13.5px; margin-top: 8px; }
+      .hidden { display: none; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="head">
+        <h1>家长督促看板</h1>
+        <div class="head-btns">
+          <button class="btn-ghost" id="refreshBtn" type="button">刷新</button>
+          <button class="btn-ghost" id="switchCodeBtn" type="button">口令</button>
+        </div>
+      </div>
+
+      <div class="card hidden" id="loginCard">
+        <h2>输入家长口令（只需填一次）</h2>
+        <div class="auth-row">
+          <input type="password" id="codeInput" placeholder="请输入家长口令" />
+          <button class="btn-primary" id="loginBtn" type="button">进入</button>
+        </div>
+        <div class="err" id="errMsg"></div>
+      </div>
+
+      <div id="board" class="hidden">
+        <div class="card">
+          <h2>今日学习情况</h2>
+          <div class="grid">
+            <div class="stat">
+              <div class="stat-num" id="todayCount">0</div>
+              <div class="stat-label">今日学习轮次</div>
+            </div>
+            <div class="stat">
+              <div class="stat-num" id="lastActive">--:--</div>
+              <div class="stat-label">最近活跃时间</div>
+            </div>
+            <div class="stat">
+              <div class="stat-num" id="weekDays">0/7</div>
+              <div class="stat-label">近 7 天学习天数</div>
+            </div>
+          </div>
+          <div class="days" id="daysGrid"></div>
+        </div>
+
+        <div class="card">
+          <h2>近期薄弱点与掌握进展</h2>
+          <div class="weak-box" id="weaknessBox">暂无薄弱点记录</div>
+        </div>
+
+        <div class="card">
+          <h2>今日提问记录</h2>
+          <div id="entriesBox">今天还没有开始学习。</div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
