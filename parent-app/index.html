@@ -115,6 +115,42 @@
         cursor: pointer;
       }
       .err { color: #e03131; font-size: 13.5px; margin-top: 8px; }
+      .ai-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+      .ai-pill {
+        border: 1px solid rgba(59, 91, 219, 0.28);
+        background: var(--soft);
+        color: var(--primary);
+        border-radius: 999px;
+        padding: 6px 12px;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .ai-log {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+      .ai-msg {
+        max-width: 92%;
+        padding: 10px 12px;
+        border-radius: 12px;
+        font-size: 14.5px;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .ai-msg.user {
+        align-self: flex-end;
+        background: var(--primary);
+        color: #fff;
+      }
+      .ai-msg.model {
+        align-self: flex-start;
+        background: #f8f9fb;
+        color: var(--text);
+        border: 1px solid var(--border);
+      }
       .hidden { display: none; }
     </style>
   </head>
@@ -160,6 +196,19 @@
         <div class="card">
           <h2>近期薄弱点与掌握进展</h2>
           <div class="weak-box" id="weaknessBox">暂无薄弱点记录</div>
+        </div>
+
+        <div class="card">
+          <h2>AI 督学参谋（自动结合近 7 天记录）</h2>
+          <div class="ai-pills">
+            <button class="ai-pill" id="btnTodaySummary" type="button">一键生成今日总结</button>
+            <button class="ai-pill" id="btnGapAnalysis" type="button">分析近期知识漏洞</button>
+          </div>
+          <div class="ai-log" id="aiChatLog"></div>
+          <div class="auth-row">
+            <input type="text" id="aiInput" placeholder="问问哪块薄弱、今晚怎么沟通督促..." />
+            <button class="btn-primary" id="aiSendBtn" type="button">询问</button>
+          </div>
         </div>
 
         <div class="card">

@@ -117,3 +117,74 @@ switchCodeBtn.addEventListener("click", () => {
 const savedCode = localStorage.getItem(CODE_KEY) || "";
 codeInput.value = savedCode;
 loadSummary(savedCode);
+
+// AI 督学参谋对话
+const aiChatLog = document.getElementById("aiChatLog");
+const aiInput = document.getElementById("aiInput");
+const aiSendBtn = document.getElementById("aiSendBtn");
+const btnTodaySummary = document.getElementById("btnTodaySummary");
+const btnGapAnalysis = document.getElementById("btnGapAnalysis");
+const aiHistory = [];
+
+function renderAiLog() {
+  aiChatLog.innerHTML = "";
+  aiHistory.forEach((m) => {
+    const div = document.createElement("div");
+    div.className = `ai-msg ${m.role}`;
+    div.textContent = m.text;
+    aiChatLog.appendChild(div);
+  });
+}
+
+async function askAi(presetText = "") {
+  const q = (presetText || aiInput.value).trim();
+  if (!q) return;
+  if (!presetText) aiInput.value = "";
+
+  aiHistory.push({ role: "user", text: q });
+  aiHistory.push({ role: "model", text: "正在结合近 7 天学习记录分析..." });
+  renderAiLog();
+  aiSendBtn.disabled = true;
+
+  try {
+    const code = localStorage.getItem(CODE_KEY) || codeInput.value.trim();
+    const res = await fetch(`${API_BASE}/api/parent/chat`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(code ? { "x-parent-code": code } : {}),
+      },
+      body: JSON.stringify({ messages: aiHistory.slice(0, -1) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    aiHistory.pop();
+    aiHistory.push({
+      role: "model",
+      text: data.reply || data.error || "分析失败，请稍后重试。",
+    });
+  } catch {
+    aiHistory.pop();
+    aiHistory.push({
+      role: "model",
+      text: "网络连接失败，请检查网络后重试。",
+    });
+  } finally {
+    aiSendBtn.disabled = false;
+    renderAiLog();
+  }
+}
+
+aiSendBtn.addEventListener("click", () => askAi());
+aiInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") askAi();
+});
+btnTodaySummary.addEventListener("click", () =>
+  askAi(
+    "请根据今天的学习记录，帮我总结孩子今天学了什么、有哪些进步和漏洞，并给一句今晚适合跟孩子沟通的话。",
+  ),
+);
+btnGapAnalysis.addEventListener("click", () =>
+  askAi(
+    "请综合近 7 天的提问记录和薄弱点，帮我分析孩子目前最突出的 2-3 个知识漏洞，以及接下来在家里怎么针对性督促。",
+  ),
+);

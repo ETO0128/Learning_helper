@@ -245,6 +245,19 @@ function renderParentHtml(): string {
       </div>
 
       <div class="card">
+        <h2>AI 督学参谋（自动结合近 7 天记录）</h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <button class="btn-ghost" id="btnTodaySummary" type="button" style="border:1px solid var(--border);background:#f8f9fb;color:var(--primary);border-radius:999px;padding:5px 12px;font-size:13px;cursor:pointer;">一键生成今日总结</button>
+          <button class="btn-ghost" id="btnGapAnalysis" type="button" style="border:1px solid var(--border);background:#f8f9fb;color:var(--primary);border-radius:999px;padding:5px 12px;font-size:13px;cursor:pointer;">分析近期知识漏洞</button>
+        </div>
+        <div id="aiChatLog" style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;"></div>
+        <div class="auth-row">
+          <input type="text" id="aiInput" placeholder="问问孩子最近哪块薄弱、怎么督促..." />
+          <button id="aiSendBtn" type="button">询问</button>
+        </div>
+      </div>
+
+      <div class="card">
         <h2>今日提问记录摘要</h2>
         <div id="entriesBox">今天还没有开始学习哦。</div>
       </div>
@@ -322,6 +335,51 @@ function renderParentHtml(): string {
     } else {
       loadSummary("");
     }
+
+    const aiChatLog = document.getElementById("aiChatLog");
+    const aiInput = document.getElementById("aiInput");
+    const aiSendBtn = document.getElementById("aiSendBtn");
+    const aiHistory = [];
+
+    function renderAiLog() {
+      aiChatLog.innerHTML = aiHistory.map(m => {
+        const bg = m.role === "user" ? "#edf2ff" : "#f8f9fb";
+        const align = m.role === "user" ? "flex-end" : "flex-start";
+        return '<div style="align-self:' + align + ';max-width:92%;background:' + bg + ';padding:9px 12px;border-radius:10px;font-size:14px;white-space:pre-wrap;">' + m.text.replace(/</g, "&lt;") + '</div>';
+      }).join("");
+    }
+
+    async function askAi(text) {
+      const q = (text || aiInput.value).trim();
+      if (!q) return;
+      aiInput.value = "";
+      aiHistory.push({ role: "user", text: q });
+      aiHistory.push({ role: "model", text: "正在结合学习记录分析..." });
+      renderAiLog();
+      aiSendBtn.disabled = true;
+      try {
+        const code = localStorage.getItem("lh_parent_code") || codeInput.value.trim();
+        const res = await fetch("/api/parent/chat", {
+          method: "POST",
+          headers: Object.assign({ "Content-Type": "application/json" }, code ? { "x-parent-code": code } : {}),
+          body: JSON.stringify({ messages: aiHistory.slice(0, -1) })
+        });
+        const data = await res.json().catch(() => ({}));
+        aiHistory.pop();
+        aiHistory.push({ role: "model", text: data.reply || data.error || "分析失败，请重试。" });
+      } catch {
+        aiHistory.pop();
+        aiHistory.push({ role: "model", text: "网络请求失败，请稍后重试。" });
+      } finally {
+        aiSendBtn.disabled = false;
+        renderAiLog();
+      }
+    }
+
+    aiSendBtn.addEventListener("click", () => askAi(""));
+    aiInput.addEventListener("keydown", (e) => { if (e.key === "Enter") askAi(""); });
+    document.getElementById("btnTodaySummary").addEventListener("click", () => askAi("请根据今天的学习记录，帮我总结孩子今天学了什么、有哪些进步和漏洞，并给一句今晚适合跟孩子沟通的话。"));
+    document.getElementById("btnGapAnalysis").addEventListener("click", () => askAi("请综合近 7 天的提问记录和薄弱点，帮我分析孩子目前最突出的 2-3 个知识漏洞，以及接下来在家里怎么针对性督促。"));
   </script>
 </body>
 </html>`;
@@ -409,6 +467,153 @@ export default {
         last7Days: days,
         weakness,
       });
+    }
+
+    // 3.5 家长端 AI 督学参谋对话接口（自动注入近 7 天学习记录与薄弱点）
+    if (url.pathname === "/api/parent/chat" && req.method === "POST") {
+      const expectedParent = env.PARENT_CODE?.trim();
+      if (expectedParent) {
+        const provided = req.headers.get("x-parent-code")?.trim();
+        if (provided !== expectedParent) {
+          return jsonResponse({ error: "家长口令不正确，请重新输入。" }, 401);
+        }
+      }
+
+      const apiKey = env.GEMINI_API_KEY?.trim();
+      if (!apiKey) {
+        return jsonResponse(
+          { error: "云端尚未配置 GEMINI_API_KEY。" },
+          500,
+        );
+      }
+
+      let body: { messages?: Array<{ role: "user" | "model"; text: string }> };
+      try {
+        body = (await req.json()) as {
+          messages?: Array<{ role: "user" | "model"; text: string }>;
+        };
+      } catch {
+        return jsonResponse({ error: "请求格式不对。" }, 400);
+      }
+
+      const inputMsgs = Array.isArray(body.messages) ? body.messages : [];
+      if (inputMsgs.length === 0) {
+        return jsonResponse({ error: "请输入想询问的问题。" }, 400);
+      }
+
+      // 从 KV 拉取近 7 天详细学习记录与最新薄弱点作为上下文
+      const contextLines: string[] = [];
+      if (env.STUDY_KV) {
+        const weaknessRaw = await env.STUDY_KV.get("latest:weakness");
+        if (weaknessRaw) {
+          const w = JSON.parse(weaknessRaw) as {
+            updatedAt?: string;
+            grade?: string;
+            summary?: string;
+          };
+          contextLines.push(
+            `【最新薄弱点掌握度（更新于 ${w.updatedAt || ""}，年级：${w.grade || ""}）】\n${w.summary || "无"}`,
+          );
+        }
+
+        const dayLogs: string[] = [];
+        for (let i = -6; i <= 0; i++) {
+          const { date } = getBeijingDateStrings(i);
+          const raw = await env.STUDY_KV.get(`day:${date}`);
+          if (!raw) continue;
+          const d = JSON.parse(raw) as DailyStudyData;
+          if (!d.count) continue;
+          const samples = d.entries
+            .slice(0, 10)
+            .map(
+              (e) =>
+                `  - ${e.time} [${e.skillName}] ${e.question}${e.topic ? `（知识点:${e.topic}/${e.status || ""}）` : ""}`,
+            )
+            .join("\n");
+          dayLogs.push(`${date}（共 ${d.count} 轮，最近活跃 ${d.lastActive}）：\n${samples}`);
+        }
+        contextLines.push(
+          dayLogs.length > 0
+            ? `【近 7 天真实学习记录】\n${dayLogs.join("\n")}`
+            : "【近 7 天真实学习记录】暂无记录。",
+        );
+      } else {
+        contextLines.push(
+          "【提示】云端尚未绑定 STUDY_KV 存储，目前无法读取历史学习记录，请提醒家长先在 Cloudflare 绑定 STUDY_KV。",
+        );
+      }
+
+      const parentSystemPrompt = `你是一位专业、客观、务实的家庭学习督导顾问，正在与学生的家长（或哥哥）交流。
+请严格基于下方【近 7 天真实学习记录】与【最新薄弱点掌握度】如实回答，不要编造不存在的学习记录：
+1. 语言平实、克制、不贩卖焦虑，适合家长在手机上快速阅读（短段落、分点、抓重点）。
+2. 总结时先客观肯定孩子已付出的努力和有进步的地方，再精准点出最需要优先补的 1–3 个知识漏洞或学习习惯问题。
+3. 给出具体、可落地的家庭督促或沟通建议（避免空洞说教，尽量具体到“今晚可以怎么问一句”或“接下来重点练哪类题”）。
+4. 尽量使用纯文本分点，不要输出复杂公式源码。
+
+${contextLines.join("\n\n")}`;
+
+      const contents = inputMsgs.slice(-12).map((m) => ({
+        role: m.role === "model" ? "model" : "user",
+        parts: [{ text: String(m.text || "") }],
+      }));
+
+      const rawQueue = [
+        skillsConfig.defaultModel,
+        ...(skillsConfig.fallbackModels ?? []),
+      ];
+      const modelQueue = [...new Set(rawQueue.filter(Boolean))];
+
+      let lastStatus = 502;
+      for (const model of modelQueue) {
+        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+        const generationConfig: Record<string, unknown> = {
+          temperature: 0.4,
+          maxOutputTokens: 1536,
+        };
+        if (model.startsWith("gemini-4")) {
+          generationConfig.thinkingConfig = { thinkingLevel: "low" };
+        }
+        try {
+          const geminiRes = await fetch(geminiUrl, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey,
+            },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: parentSystemPrompt }] },
+              contents,
+              generationConfig,
+            }),
+            signal: AbortSignal.timeout(30000),
+          });
+          lastStatus = geminiRes.status;
+          if (!geminiRes.ok) continue;
+
+          const geminiData = (await geminiRes.json()) as {
+            candidates?: Array<{
+              content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+            }>;
+          };
+          const parts = geminiData?.candidates?.[0]?.content?.parts ?? [];
+          const reply = parts
+            .filter((p) => !p.thought)
+            .map((p) => p.text ?? "")
+            .join("")
+            .trim();
+
+          if (reply) {
+            return jsonResponse({ reply, model });
+          }
+        } catch {
+          continue;
+        }
+      }
+
+      return jsonResponse(
+        { error: `AI 参谋暂时连不上（状态码 ${lastStatus}），请稍后重试。` },
+        502,
+      );
     }
 
     // 4. Skill、年级列表与前端配置热更新接口
