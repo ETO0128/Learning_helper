@@ -459,12 +459,21 @@ function clearPendingImage() {
   els.imagePreviewImg.src = "";
 }
 
+function fetchWithTimeout(url, options = {}, timeoutMs = 45000) {
+  if (typeof AbortController === "undefined") {
+    return fetch(url, options);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { ...options, signal: controller.signal }).finally(() =>
+    clearTimeout(timer),
+  );
+}
+
 async function fetchRemoteConfig() {
   if (!state.apiBase) return false;
   try {
-    const res = await fetch(`${state.apiBase}/api/config`, {
-      signal: AbortSignal.timeout(15000),
-    });
+    const res = await fetchWithTimeout(`${state.apiBase}/api/config`, {}, 15000);
     if (!res.ok) return false;
     const data = await res.json();
     if (data.appTitle) {
@@ -562,20 +571,23 @@ async function sendMessage(overrideText = "") {
     const activeSubject =
       state.sessionSubject || inferSubjectFromText(userMsg.text);
 
-    const res = await fetch(`${state.apiBase}/api/chat`, {
-      method: "POST",
-      headers,
-      signal: AbortSignal.timeout(45000),
-      body: JSON.stringify({
-        skillId: state.activeSkillId,
-        grade: state.grade,
-        usePro: state.usePro,
-        customCurriculum: getGradeCurriculum(state.grade),
-        learningContext: buildLearningContext(activeSubject),
-        hardProblemsContext: buildHardProblemsContext(state.grade, activeSubject),
-        messages: payloadMessages,
-      }),
-    });
+    const res = await fetchWithTimeout(
+      `${state.apiBase}/api/chat`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          skillId: state.activeSkillId,
+          grade: state.grade,
+          usePro: state.usePro,
+          customCurriculum: getGradeCurriculum(state.grade),
+          learningContext: buildLearningContext(activeSubject),
+          hardProblemsContext: buildHardProblemsContext(state.grade, activeSubject),
+          messages: payloadMessages,
+        }),
+      },
+      45000,
+    );
 
     const data = await res.json().catch(() => ({}));
     state.messages.pop();

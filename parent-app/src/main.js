@@ -1,9 +1,20 @@
 import { Capacitor } from "@capacitor/core";
 import { Browser } from "@capacitor/browser";
 
-const APP_VERSION = "2.4.1";
+const APP_VERSION = "2.4.2";
 const API_BASE = "https://study.01280309.xyz";
 const CODE_KEY = "lh_parent_app_code";
+
+function fetchWithTimeout(url, options = {}, timeoutMs = 30000) {
+  if (typeof AbortController === "undefined") {
+    return fetch(url, options);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { ...options, signal: controller.signal }).finally(() =>
+    clearTimeout(timer),
+  );
+}
 
 const loginCard = document.getElementById("loginCard");
 const board = document.getElementById("board");
@@ -26,10 +37,13 @@ async function loadSummary(code) {
   refreshBtn.disabled = true;
 
   try {
-    const res = await fetch(`${API_BASE}/api/parent/summary`, {
-      headers: code ? { "x-parent-code": code } : {},
-      signal: AbortSignal.timeout(15000),
-    });
+    const res = await fetchWithTimeout(
+      `${API_BASE}/api/parent/summary`,
+      {
+        headers: code ? { "x-parent-code": code } : {},
+      },
+      15000,
+    );
     const data = await res.json().catch(() => ({}));
 
     if (res.status === 401) {
@@ -193,15 +207,18 @@ async function askAi(presetText = "") {
 
   try {
     const code = localStorage.getItem(CODE_KEY) || codeInput.value.trim();
-    const res = await fetch(`${API_BASE}/api/parent/chat`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(code ? { "x-parent-code": code } : {}),
+    const res = await fetchWithTimeout(
+      `${API_BASE}/api/parent/chat`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(code ? { "x-parent-code": code } : {}),
+        },
+        body: JSON.stringify({ messages: aiHistory.slice(0, -1) }),
       },
-      signal: AbortSignal.timeout(40000),
-      body: JSON.stringify({ messages: aiHistory.slice(0, -1) }),
-    });
+      40000,
+    );
     const data = await res.json().catch(() => ({}));
     aiHistory.pop();
     aiHistory.push({
