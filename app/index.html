@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>六年级数学小助手</title>
+  </head>
+  <body>
+    <div id="app">
+      <!-- 顶部导航 -->
+      <header class="top-bar">
+        <div class="top-title" id="appTitle">六年级数学小助手</div>
+        <div class="top-actions">
+          <button class="icon-btn" id="newChatBtn" title="开始新题">新题</button>
+          <button class="icon-btn" id="mistakesBtn" title="错题本">错题本</button>
+          <button class="icon-btn" id="settingsBtn" title="设置">设置</button>
+        </div>
+      </header>
+
+      <!-- Skill 快捷切换栏 -->
+      <nav class="skill-bar" id="skillBar" aria-label="辅导模式"></nav>
+
+      <!-- 对话内容区 -->
+      <main class="chat-area" id="chatArea"></main>
+
+      <!-- 待发送图片预览 -->
+      <div class="image-preview-bar hidden" id="imagePreviewBar">
+        <img id="imagePreviewImg" alt="题目预览" />
+        <button class="remove-img-btn" id="removeImgBtn" type="button">删除图片</button>
+      </div>
+
+      <!-- 底部输入区 -->
+      <footer class="input-bar">
+        <input
+          type="file"
+          id="fileInput"
+          accept="image/*"
+          class="hidden"
+        />
+        <button class="tool-btn" id="cameraBtn" type="button" title="拍照或选图">
+          📷
+        </button>
+        <textarea
+          id="messageInput"
+          rows="1"
+          placeholder="拍一道题发给我，或者说说卡在哪儿了..."
+        ></textarea>
+        <button class="pro-toggle" id="proToggleBtn" type="button" title="遇到难题可开启深度思考">
+          难题
+        </button>
+        <button class="send-btn" id="sendBtn" type="button">发送</button>
+      </footer>
+    </div>
+
+    <!-- 本地错题本弹窗 -->
+    <div class="modal-backdrop hidden" id="mistakesModal">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>本地错题本</h2>
+          <button class="close-btn" data-close="mistakesModal">关闭</button>
+        </div>
+        <div class="modal-body" id="mistakesList"></div>
+      </div>
+    </div>
+
+    <!-- 设置弹窗 -->
+    <div class="modal-backdrop hidden" id="settingsModal">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>连接设置</h2>
+          <button class="close-btn" data-close="settingsModal">关闭</button>
+        </div>
+        <div class="modal-body">
+          <label class="field-label" for="apiBaseInput">云端服务地址（Deno Deploy URL）</label>
+          <input
+            type="url"
+            id="apiBaseInput"
+            class="text-input"
+            placeholder="例如：https://my-math-tutor.deno.dev"
+          />
+
+          <label class="field-label" for="accessCodeInput">访问口令（可选）</label>
+          <input
+            type="password"
+            id="accessCodeInput"
+            class="text-input"
+            placeholder="如果云端设置了 ACCESS_CODE，填在这里"
+          />
+
+          <p class="hint-text" id="settingsStatus"></p>
+          <button class="primary-btn" id="saveSettingsBtn" type="button">
+            保存并测试连接
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
