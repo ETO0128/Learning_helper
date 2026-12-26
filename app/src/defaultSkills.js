@@ -1,5 +1,5 @@
 // 已预填专属域名与暗码，安装 APK 后开箱即用，无需手动填写设置。
-export const APP_VERSION = "2.4.3";
+export const APP_VERSION = "2.4.4";
 export const DEFAULT_API_BASE = "https://study.01280309.xyz";
 export const DEFAULT_ACCESS_CODE = "0309";
 export const DEFAULT_GRADE = "小学六年级";

@@ -1,7 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { Browser } from "@capacitor/browser";
 
-const APP_VERSION = "2.4.3";
+const APP_VERSION = "2.4.4";
 const API_BASE = "https://study.01280309.xyz";
 const CODE_KEY = "lh_parent_app_code";
 

@@ -1,6 +1,6 @@
 {
-  "version": "2.4.3",
-  "releaseNotes": "改用 apksigner 强制固定证书签名并校验，彻底根治覆盖更新签名不一致问题",
+  "version": "2.4.4",
+  "releaseNotes": "验证固定签名与一键自动覆盖更新流程",
   "githubRepo": "ETO0128/Learning_helper",
   "appTitle": "学习小助手",
   "defaultGrade": "小学六年级",
