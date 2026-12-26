@@ -1,6 +1,5 @@
-// 打包 APK 前可以把你的 Deno Deploy 地址和口令填在这里，
-// 这样弟弟装上 APK 后开箱即用，不用自己进设置填写。
-export const DEFAULT_API_BASE = "";
+// 已预填专属域名，弟弟装上 APK 后开箱即用，无需手动填写设置。
+export const DEFAULT_API_BASE = "https://math.01280309.xyz";
 export const DEFAULT_ACCESS_CODE = "";
 
 // 离线兜底 Skill 列表（联网后会自动从云端 /api/config 热更新）
