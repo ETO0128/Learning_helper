@@ -34,8 +34,8 @@
 
 ### 第 3 步：绑定你的自定义域名（免梯子直连）
 1. 在同一个 Worker 页面，进入 **Settings → Domains & Routes → Add → Custom Domain（自定义域）**。
-2. 填入：`math.01280309.xyz`，点 **Add domain**。
-3. 等待约 30 秒，浏览器打开 `https://math.01280309.xyz/api/health`，看到 `"ok": true` 即大功告成！
+2. 填入：`study.01280309.xyz`，点 **Add domain**。
+3. 等待约 30 秒，浏览器打开 `https://study.01280309.xyz/api/health`，看到 `"ok": true` 即大功告成！
 
 ### 第 4 步：下载安卓 APK 发给弟弟安装
 1. 打开 GitHub 仓库的 **Actions → Build Android APK** 最新一次成功记录。

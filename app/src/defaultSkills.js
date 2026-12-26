@@ -1,5 +1,5 @@
 // 已预填专属域名，弟弟装上 APK 后开箱即用，无需手动填写设置。
-export const DEFAULT_API_BASE = "https://math.01280309.xyz";
+export const DEFAULT_API_BASE = "https://study.01280309.xyz";
 export const DEFAULT_ACCESS_CODE = "";
 
 // 离线兜底 Skill 列表（联网后会自动从云端 /api/config 热更新）
