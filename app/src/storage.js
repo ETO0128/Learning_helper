@@ -56,7 +56,8 @@ export function upsertSession(session) {
     .map((m) => ({
       role: m.role,
       text: m.text || "",
-      hasImage: Boolean(m.imageDataUrl || m.hasImage),
+      hasImage: Boolean(m.imageDataUrl || m.imageId || m.hasImage),
+      imageId: m.imageId || "",
       skillName: m.skillName || "",
       detectedTopic: m.detectedTopic || "",
       detectedSubject: m.detectedSubject || "",

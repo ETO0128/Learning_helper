@@ -1,6 +1,6 @@
 {
-  "version": "2.4.4",
-  "releaseNotes": "验证固定签名与一键自动覆盖更新流程",
+  "version": "2.5.0",
+  "releaseNotes": "历史对话支持通过 IndexedDB 永久保留题目与草稿图片并点击全屏放大查看",
   "githubRepo": "ETO0128/Learning_helper",
   "appTitle": "学习小助手",
   "defaultGrade": "小学六年级",

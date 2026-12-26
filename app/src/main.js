@@ -36,6 +36,11 @@ import {
   saveMistake,
   upsertSession,
 } from "./storage.js";
+import {
+  deleteImagesFromDb,
+  getImageFromDb,
+  saveImageToDb,
+} from "./imageStore.js";
 import { escapeHtml, renderMathMarkdown } from "./render.js";
 
 const STORAGE_KEYS = {
@@ -313,6 +318,31 @@ function renderChat() {
         els.imageLightbox.classList.remove("hidden");
       });
       bubble.appendChild(img);
+    } else if (msg.imageId) {
+      const img = document.createElement("img");
+      img.className = "msg-img hidden";
+      img.alt = "题目图片";
+      img.style.cursor = "zoom-in";
+      const placeholder = document.createElement("div");
+      placeholder.className = "img-tag";
+      placeholder.textContent = "加载图片中...";
+      bubble.appendChild(placeholder);
+      bubble.appendChild(img);
+
+      getImageFromDb(msg.imageId).then((url) => {
+        if (url) {
+          msg.imageDataUrl = url;
+          img.src = url;
+          img.classList.remove("hidden");
+          placeholder.remove();
+          img.addEventListener("click", () => {
+            els.lightboxImg.src = url;
+            els.imageLightbox.classList.remove("hidden");
+          });
+        } else {
+          placeholder.textContent = "[图片已过期清理]";
+        }
+      });
     } else if (msg.hasImage) {
       const tag = document.createElement("div");
       tag.className = "img-tag";
@@ -518,10 +548,12 @@ async function sendMessage(overrideText = "") {
   }
 
   const activeSkill = getActiveSkill();
+  const imageId = img?.dataUrl ? await saveImageToDb(img.dataUrl) : "";
   const userMsg = {
     role: "user",
     text: text || "请帮我看看这道题",
     imageDataUrl: img?.dataUrl,
+    imageId,
     mimeType: img?.mimeType,
     base64: img?.base64,
     hasImage: Boolean(img),
@@ -707,6 +739,8 @@ function renderHistoryDrawer() {
     delBtn.textContent = "删除";
     delBtn.addEventListener("click", (e) => {
       e.stopPropagation();
+      const imgIds = (s.messages || []).map((m) => m.imageId).filter(Boolean);
+      if (imgIds.length > 0) deleteImagesFromDb(imgIds);
       deleteSession(s.id);
       if (s.id === state.sessionId) {
         startNewChat();
