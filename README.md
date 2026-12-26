@@ -10,10 +10,10 @@
 
 ## 目录结构
 
-- `config/skills.json`：底层总控 Prompt 与 5 个学习 Skill（`一步步教`、`讲基础`、`查草稿`、`复习练题`、`错题总结`），改完 push 即热更新
-- `config/curriculum.json`：分年级教学大纲与教材核心知识点库（小学一年级～高三），按所选年级动态注入
-- `server/worker.ts` + `wrangler.jsonc`：Cloudflare Workers 云端转发服务（保护 Gemini API Key + 免梯子直连）
-- `app/`：极简移动端前端（Vite + KaTeX 公式渲染 + 动态掌握度缓存 + Capacitor 安卓打包配置）
+- `config/skills.json`：底层总控 Prompt 与 4 个精简学习模式（`学习辅导`、`查草稿`、`复习练题`、`错题总结`），改完 push 即热更新
+- `config/curriculum.json`：分年级教学大纲接口模板（小学一年级～高三），支持通过 App「设置」或 `/api/curriculum` 动态更新
+- `server/worker.ts` + `wrangler.jsonc`：Cloudflare Workers 云端转发服务（保护 Gemini API Key + 多模型自动容灾 + 免梯子直连）
+- `app/`：极简移动端前端（Vite + KaTeX 公式渲染 + 历史对话保存 + 薄弱点防垄断缓存 + 真实难题母题库 + Capacitor 安卓打包配置）
 - `.github/workflows/build-apk.yml`：GitHub 云端自动构建安卓 APK（本地无需安装 Android Studio）
 
 ---

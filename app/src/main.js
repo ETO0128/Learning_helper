@@ -15,17 +15,34 @@ import {
   loadLearningCache,
   markSessionPracticed,
 } from "./learningCache.js";
+import {
+  addHardProblem,
+  buildHardProblemsContext,
+  deleteHardProblem,
+  deleteMistake,
+  deleteSession,
+  getGradeCurriculum,
+  loadHardProblems,
+  loadMistakes,
+  loadSessions,
+  saveGradeCurriculum,
+  saveMistake,
+  upsertSession,
+} from "./storage.js";
 import { renderMathMarkdown } from "./render.js";
 
 const STORAGE_KEYS = {
   apiBase: "mt_api_base",
   accessCode: "mt_access_code",
   grade: "mt_grade",
-  mistakes: "mt_mistakes_v1",
-  curricula: "mt_curricula_v1",
 };
 
+function createSessionId() {
+  return `s_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
 const state = {
+  sessionId: createSessionId(),
   apiBase: (localStorage.getItem(STORAGE_KEYS.apiBase) || DEFAULT_API_BASE).replace(/\/+$/, ""),
   accessCode: localStorage.getItem(STORAGE_KEYS.accessCode) || DEFAULT_ACCESS_CODE,
   grades: [...DEFAULT_GRADES],
@@ -33,8 +50,8 @@ const state = {
   skills: [...DEFAULT_SKILLS],
   activeSkillId: DEFAULT_SKILLS[0].id,
   usePro: false,
-  modalTab: "mistakes", // 'mistakes' | 'weakness'
-  messages: [], // { role, text, imageDataUrl?, mimeType?, base64?, skillName?, detectedTopic? }
+  vaultTab: "mistakes", // 'mistakes' | 'weakness' | 'hard'
+  messages: [],
   pendingImage: null,
   isSending: false,
 };
@@ -52,13 +69,17 @@ const els = {
   messageInput: document.getElementById("messageInput"),
   proToggleBtn: document.getElementById("proToggleBtn"),
   sendBtn: document.getElementById("sendBtn"),
+  historyBtn: document.getElementById("historyBtn"),
   newChatBtn: document.getElementById("newChatBtn"),
-  mistakesBtn: document.getElementById("mistakesBtn"),
+  vaultBtn: document.getElementById("vaultBtn"),
   settingsBtn: document.getElementById("settingsBtn"),
-  mistakesModal: document.getElementById("mistakesModal"),
-  mistakesList: document.getElementById("mistakesList"),
+  historyDrawer: document.getElementById("historyDrawer"),
+  historyList: document.getElementById("historyList"),
+  vaultModal: document.getElementById("vaultModal"),
+  vaultBody: document.getElementById("vaultBody"),
   tabMistakesBtn: document.getElementById("tabMistakesBtn"),
   tabWeaknessBtn: document.getElementById("tabWeaknessBtn"),
+  tabHardBtn: document.getElementById("tabHardBtn"),
   settingsModal: document.getElementById("settingsModal"),
   apiBaseInput: document.getElementById("apiBaseInput"),
   accessCodeInput: document.getElementById("accessCodeInput"),
@@ -70,9 +91,16 @@ const els = {
 };
 
 function getActiveSkill() {
-  return (
-    state.skills.find((s) => s.id === state.activeSkillId) || state.skills[0]
-  );
+  return state.skills.find((s) => s.id === state.activeSkillId) || state.skills[0];
+}
+
+function persistCurrentSession() {
+  upsertSession({
+    id: state.sessionId,
+    grade: state.grade,
+    skillId: state.activeSkillId,
+    messages: state.messages,
+  });
 }
 
 function renderGradeSelect() {
@@ -97,7 +125,7 @@ function renderSkillBar() {
     btn.addEventListener("click", () => {
       state.activeSkillId = skill.id;
       renderSkillBar();
-      els.messageInput.placeholder = skill.placeholder || "输入你的问题...";
+      els.messageInput.placeholder = skill.placeholder || "输入问题...";
       if (state.messages.length === 0) renderChat();
     });
     els.skillBar.appendChild(btn);
@@ -108,15 +136,15 @@ function renderSkillBar() {
   }
 }
 
-function triggerPracticeForTopic(topic, customPrompt) {
+function triggerPractice(topic, customPrompt) {
   state.activeSkillId = "practice_review";
   renderSkillBar();
   if (topic) markSessionPracticed(topic);
   const promptText =
     customPrompt ||
     (topic
-      ? `请针对「${topic}」给我出 1 道简单的同类巩固题，我想试着自己做做看。`
-      : "请根据我之前的薄弱点，智能轮换出 1 道基础巩固题给我做。");
+      ? `请针对「${topic}」出 1 道同类巩固题。`
+      : "请根据薄弱点缓存，智能轮换出 1 道巩固题。");
   sendMessage(promptText);
 }
 
@@ -125,33 +153,65 @@ function renderChat() {
 
   if (state.messages.length === 0) {
     const active = getActiveSkill();
-    const box = document.createElement("div");
-    box.className = "welcome-box";
-    box.innerHTML = `
-      <strong>当前模式：${active.name}（${state.grade}）</strong>
-      <div>${active.description}</div>
-      <div style="margin-top:8px;">点左下角 📷 拍题目或手写草稿，或者直接打字提问都可以。</div>
+    const card = document.createElement("div");
+    card.className = "welcome-card";
+    card.innerHTML = `
+      <div class="welcome-title">${active.name} · ${state.grade}</div>
+      <div class="welcome-desc">${active.description}</div>
+      <div class="welcome-tip">支持拍照发题、查手写草稿、直接问课内知识点，所有对话会自动保存在左上角历史记录中。</div>
     `;
-    els.chatArea.appendChild(box);
+    els.chatArea.appendChild(card);
 
-    // 非强制“1 题小热身”卡片：有薄弱点缓存时自动展示
+    const quickWrap = document.createElement("div");
+    quickWrap.className = "quick-cards";
+
+    // 卡片 1：非强制薄弱点 1 题热身
     const topWeak = getPrioritizedTopics(1)[0];
     if (topWeak) {
       const warmup = document.createElement("div");
-      warmup.className = "warmup-card";
+      warmup.className = "quick-card accent";
       warmup.innerHTML = `
-        <div class="warmup-card-title">1 分钟小热身：${topWeak.topic}</div>
-        <div class="warmup-card-sub">上次易错点：${topWeak.issue}（做对后会自动减少这类题的复习频率）</div>
+        <div class="quick-card-info">
+          <div class="quick-card-title">薄弱点热身：${topWeak.topic}</div>
+          <div class="quick-card-sub">上次易错：${topWeak.issue}</div>
+        </div>
       `;
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "warmup-btn";
-      btn.textContent = "来 1 道热身题";
-      btn.addEventListener("click", () => {
-        triggerPracticeForTopic(topWeak.topic);
-      });
+      btn.className = "quick-card-btn";
+      btn.textContent = "练 1 道";
+      btn.addEventListener("click", () => triggerPractice(topWeak.topic));
       warmup.appendChild(btn);
-      els.chatArea.appendChild(warmup);
+      quickWrap.appendChild(warmup);
+    }
+
+    // 卡片 2：若有真实难题母题库，提供一键参照母题拔高入口
+    const hardList = loadHardProblems();
+    if (hardList.length > 0) {
+      const hardCard = document.createElement("div");
+      hardCard.className = "quick-card";
+      hardCard.innerHTML = `
+        <div class="quick-card-info">
+          <div class="quick-card-title">难题母题拔高（已存 ${hardList.length} 题）</div>
+          <div class="quick-card-sub">参照真实考试难题骨架出 1 道受控变式题</div>
+        </div>
+      `;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "quick-card-btn";
+      btn.textContent = "拔高 1 题";
+      btn.addEventListener("click", () => {
+        triggerPractice(
+          "",
+          "请从我的真实难题母题库中挑 1 道最适合当前年级的母题，严格参照其命题骨架做一次受控变式出 1 道拔高题，并先在内部验算确保答案干净。",
+        );
+      });
+      hardCard.appendChild(btn);
+      quickWrap.appendChild(hardCard);
+    }
+
+    if (quickWrap.children.length > 0) {
+      els.chatArea.appendChild(quickWrap);
     }
     return;
   }
@@ -169,6 +229,11 @@ function renderChat() {
       img.className = "msg-img";
       img.alt = "题目图片";
       bubble.appendChild(img);
+    } else if (msg.hasImage) {
+      const tag = document.createElement("div");
+      tag.className = "img-tag";
+      tag.textContent = "[已附题目图片]";
+      bubble.appendChild(tag);
     }
 
     if (msg.text) {
@@ -187,33 +252,57 @@ function renderChat() {
       const meta = document.createElement("div");
       meta.className = "msg-meta";
 
-      // 趁热打铁：一键出 1 道同类小题
+      // 趁热打铁出 1 道同类小题
       const drillBtn = document.createElement("button");
       drillBtn.type = "button";
-      drillBtn.className = "action-pill-btn";
+      drillBtn.className = "pill-btn primary";
       drillBtn.textContent = msg.detectedTopic
-        ? `来 1 道「${msg.detectedTopic}」小题`
-        : "趁热做 1 道同类小题";
+        ? `练 1 道「${msg.detectedTopic}」`
+        : "趁热做 1 道同类题";
       drillBtn.addEventListener("click", () => {
-        triggerPracticeForTopic(
+        triggerPractice(
           msg.detectedTopic,
           msg.detectedTopic
-            ? `刚才讲了「${msg.detectedTopic}」，请趁热给我出 1 道换了数字的简单同类题巩固一下。`
-            : "请针对刚才讨论的这道题，趁热给我出 1 道结构一样、数字更简单的同类题练练手。",
+            ? `针对刚才的「${msg.detectedTopic}」，出 1 道换数字的同类巩固题。`
+            : "针对刚才讨论的这道题，出 1 道结构相同、数字简洁的同类巩固题。",
         );
       });
       meta.appendChild(drillBtn);
 
+      // 收藏到错题本
       const saveBtn = document.createElement("button");
       saveBtn.type = "button";
-      saveBtn.className = "action-pill-btn";
-      saveBtn.textContent = "收藏到错题本";
+      saveBtn.className = "pill-btn";
+      saveBtn.textContent = "存错题本";
       saveBtn.addEventListener("click", () => {
         saveMistake(msg.text, msg.skillName || getActiveSkill().name);
-        saveBtn.textContent = "已收藏";
+        saveBtn.textContent = "已存错题";
         saveBtn.disabled = true;
       });
       meta.appendChild(saveBtn);
+
+      // 一键存入真实难题母题库（取紧邻的上一条用户题目 + 当前解析摘要）
+      const hardBtn = document.createElement("button");
+      hardBtn.type = "button";
+      hardBtn.className = "pill-btn";
+      hardBtn.textContent = "存难题库";
+      hardBtn.addEventListener("click", () => {
+        const prevUser = [...state.messages.slice(0, index)]
+          .reverse()
+          .find((m) => m.role === "user");
+        const contentText = prevUser?.text
+          ? `原题：${prevUser.text}\n要点：${msg.text.slice(0, 260)}`
+          : msg.text.slice(0, 400);
+        addHardProblem({
+          topic: msg.detectedTopic || "综合拔高",
+          content: contentText,
+          grade: state.grade,
+        });
+        hardBtn.textContent = "已入难题库";
+        hardBtn.disabled = true;
+      });
+      meta.appendChild(hardBtn);
+
       row.appendChild(meta);
     }
 
@@ -225,7 +314,6 @@ function renderChat() {
   });
 }
 
-// 压缩图片，防止手机原图太大导致上传慢
 function compressImage(file, maxSide = 1280, quality = 0.82) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -298,15 +386,14 @@ async function sendMessage(overrideText = "") {
   let text = overrideText ? overrideText.trim() : els.messageInput.value.trim();
   const img = state.pendingImage;
 
-  // 在「复习练题」模式下，输入框为空直接点发送也能智能出 1 道题
   if (!text && !img && state.activeSkillId === "practice_review") {
-    text = "请根据我的薄弱点记录，智能轮换出 1 道基础巩固题给我做。";
+    text = "请根据我的薄弱点记录，智能轮换出 1 道基础巩固题。";
   }
 
   if (!text && !img) return;
 
   if (!state.apiBase) {
-    openSettings("请先填一下云端服务地址，填好一次以后就不用再填了。");
+    openSettings("请先填写云端服务地址。");
     return;
   }
 
@@ -317,6 +404,7 @@ async function sendMessage(overrideText = "") {
     imageDataUrl: img?.dataUrl,
     mimeType: img?.mimeType,
     base64: img?.base64,
+    hasImage: Boolean(img),
   };
 
   state.messages.push(userMsg);
@@ -328,7 +416,7 @@ async function sendMessage(overrideText = "") {
 
   const loadingMsg = {
     role: "model",
-    text: "小助手正在认真思考...",
+    text: "正在分析...",
     isTemp: true,
   };
   state.messages.push(loadingMsg);
@@ -369,6 +457,7 @@ async function sendMessage(overrideText = "") {
         usePro: state.usePro,
         customCurriculum: getGradeCurriculum(state.grade),
         learningContext: buildLearningContext(),
+        hardProblemsContext: buildHardProblemsContext(state.grade),
         messages: payloadMessages,
       }),
     });
@@ -379,7 +468,7 @@ async function sendMessage(overrideText = "") {
     if (!res.ok || data.error) {
       state.messages.push({
         role: "model",
-        text: data.error || "连接有点问题，请稍后再试一次。",
+        text: data.error || "连接异常，请稍后重试。",
         isTemp: true,
       });
     } else {
@@ -390,12 +479,13 @@ async function sendMessage(overrideText = "") {
         skillName: activeSkill.name,
         detectedTopic: updatedTopics[0]?.topic || "",
       });
+      persistCurrentSession();
     }
   } catch {
     state.messages.pop();
     state.messages.push({
       role: "model",
-      text: "网络好像断开了，检查一下手机网络再试一次吧。",
+      text: "网络好像断开了，请检查手机网络后重试。",
       isTemp: true,
     });
   } finally {
@@ -405,118 +495,232 @@ async function sendMessage(overrideText = "") {
   }
 }
 
-// 本地错题本
-function loadMistakes() {
-  try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEYS.mistakes) || "[]");
-  } catch {
-    return [];
-  }
-}
+/* ==================== 历史对话抽屉 ==================== */
 
-function saveMistake(content, skillName) {
-  const list = loadMistakes();
-  list.unshift({
-    id: Date.now().toString(),
-    time: new Date().toLocaleString("zh-CN", {
+function renderHistoryDrawer() {
+  const sessions = loadSessions();
+  els.historyList.innerHTML = "";
+
+  if (sessions.length === 0) {
+    els.historyList.innerHTML =
+      '<p class="hint-text">暂无历史对话。每次学习对话结束后都会自动保存在这里。</p>';
+    return;
+  }
+
+  sessions.forEach((s) => {
+    const item = document.createElement("div");
+    item.className = `history-item${s.id === state.sessionId ? " active" : ""}`;
+
+    const title = document.createElement("div");
+    title.className = "history-item-title";
+    title.textContent = s.title;
+
+    const meta = document.createElement("div");
+    meta.className = "history-item-meta";
+    const timeStr = new Date(s.updatedAt).toLocaleString("zh-CN", {
       month: "2-digit",
       day: "2-digit",
       hour: "2-digit",
       minute: "2-digit",
-    }),
-    skillName,
-    content,
+    });
+    meta.innerHTML = `<span>${timeStr} · ${s.grade || ""} · ${s.messages.length}条</span>`;
+
+    const delBtn = document.createElement("button");
+    delBtn.className = "del-btn";
+    delBtn.textContent = "删除";
+    delBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      deleteSession(s.id);
+      if (s.id === state.sessionId) {
+        startNewChat();
+      }
+      renderHistoryDrawer();
+    });
+    meta.appendChild(delBtn);
+
+    item.appendChild(title);
+    item.appendChild(meta);
+    item.addEventListener("click", () => {
+      state.sessionId = s.id;
+      state.messages = s.messages.map((m) => ({ ...m }));
+      if (s.grade && state.grades.includes(s.grade)) {
+        state.grade = s.grade;
+        renderGradeSelect();
+      }
+      if (s.skillId && state.skills.some((sk) => sk.id === s.skillId)) {
+        state.activeSkillId = s.skillId;
+        renderSkillBar();
+      }
+      els.historyDrawer.classList.add("hidden");
+      renderChat();
+    });
+
+    els.historyList.appendChild(item);
   });
-  localStorage.setItem(STORAGE_KEYS.mistakes, JSON.stringify(list.slice(0, 100)));
 }
 
-function renderMistakesModal() {
-  els.tabMistakesBtn.classList.toggle("active", state.modalTab === "mistakes");
-  els.tabWeaknessBtn.classList.toggle("active", state.modalTab === "weakness");
-  els.mistakesList.innerHTML = "";
+function startNewChat() {
+  state.sessionId = createSessionId();
+  state.messages = [];
+  clearPendingImage();
+  renderChat();
+}
 
-  if (state.modalTab === "weakness") {
+/* ==================== 知识库弹窗：错题本 / 薄弱点 / 难题库 ==================== */
+
+function renderVaultModal() {
+  els.tabMistakesBtn.classList.toggle("active", state.vaultTab === "mistakes");
+  els.tabWeaknessBtn.classList.toggle("active", state.vaultTab === "weakness");
+  els.tabHardBtn.classList.toggle("active", state.vaultTab === "hard");
+  els.vaultBody.innerHTML = "";
+
+  // Tab 1: 薄弱点掌握度
+  if (state.vaultTab === "weakness") {
     const cache = loadLearningCache().sort((a, b) => b.weight - a.weight);
     if (cache.length === 0) {
-      els.mistakesList.innerHTML =
-        '<p class="hint-text">还没有薄弱点记录。平时查草稿、一步步解题或复习练题时，小助手会自动静默记录你的薄弱点和掌握度。</p>';
+      els.vaultBody.innerHTML =
+        '<p class="hint-text">暂无薄弱点记录。平时查草稿、解题或复习练题时会自动静默更新。</p>';
       return;
     }
 
     cache.forEach((item) => {
       const card = document.createElement("div");
-      card.className = "mistake-item";
-
+      card.className = "vault-item";
       const isMastered = item.weight <= 0.4;
-      const head = document.createElement("div");
-      head.className = "mistake-item-head";
-      head.innerHTML = `
-        <strong>${item.topic}</strong>
-        <span class="badge ${isMastered ? "badge-ok" : "badge-weak"}">
-          ${isMastered ? "已掌握 · 低频复习" : `待巩固 · 权重 ${item.weight}/5`}
-        </span>
+      card.innerHTML = `
+        <div class="vault-item-head">
+          <strong style="color:var(--text);font-size:14px;">${item.topic}</strong>
+          <span class="badge ${isMastered ? "badge-ok" : "badge-weak"}">
+            ${isMastered ? "已掌握 · 低频复习" : `待巩固 · 权重 ${item.weight}/5`}
+          </span>
+        </div>
+        <div style="font-size:13px;color:var(--muted);margin-bottom:8px;">易错/卡壳点：${item.issue}</div>
       `;
 
-      const desc = document.createElement("div");
-      desc.style.fontSize = "13px";
-      desc.style.color = "var(--muted)";
-      desc.style.marginBottom = "8px";
-      desc.textContent = `易错/卡壳点：${item.issue}`;
-
-      const actions = document.createElement("div");
-      actions.style.display = "flex";
-      actions.style.justifyContent = "space-between";
-      actions.style.alignItems = "center";
+      const row = document.createElement("div");
+      row.style.display = "flex";
+      row.style.justifyContent = "space-between";
 
       const drillBtn = document.createElement("button");
-      drillBtn.className = "action-pill-btn";
-      drillBtn.textContent = "现在练 1 道";
+      drillBtn.className = "pill-btn primary";
+      drillBtn.textContent = "练 1 道";
       drillBtn.addEventListener("click", () => {
-        els.mistakesModal.classList.add("hidden");
-        triggerPracticeForTopic(item.topic);
+        els.vaultModal.classList.add("hidden");
+        triggerPractice(item.topic);
       });
 
       const delBtn = document.createElement("button");
-      delBtn.className = "del-mistake-btn";
+      delBtn.className = "del-btn";
       delBtn.textContent = "移除";
       delBtn.addEventListener("click", () => {
         deleteLearningTopic(item.topic);
-        renderMistakesModal();
+        renderVaultModal();
       });
 
-      actions.appendChild(drillBtn);
-      actions.appendChild(delBtn);
-
-      card.appendChild(head);
-      card.appendChild(desc);
-      card.appendChild(actions);
-      els.mistakesList.appendChild(card);
+      row.appendChild(drillBtn);
+      row.appendChild(delBtn);
+      card.appendChild(row);
+      els.vaultBody.appendChild(card);
     });
     return;
   }
 
+  // Tab 2: 真实难题母题库
+  if (state.vaultTab === "hard") {
+    const addBox = document.createElement("div");
+    addBox.className = "vault-add-box";
+    addBox.innerHTML = `
+      <div style="font-size:13px;font-weight:600;color:var(--primary);margin-bottom:6px;">录入真实考试/教辅难题（作为拔高母题参考）</div>
+      <input type="text" id="hardTopicInput" class="text-input" placeholder="知识点标签（如：分数工程综合、圆柱等积变形）" style="margin-bottom:8px;background:#fff;" />
+      <textarea id="hardContentInput" class="text-input" rows="3" placeholder="粘贴或输入一道真实难题原题..." style="margin-bottom:8px;background:#fff;"></textarea>
+      <button class="primary-btn" id="addHardSubmitBtn" type="button">加入难题库</button>
+    `;
+    els.vaultBody.appendChild(addBox);
+
+    addBox.querySelector("#addHardSubmitBtn").addEventListener("click", () => {
+      const topic = addBox.querySelector("#hardTopicInput").value.trim();
+      const content = addBox.querySelector("#hardContentInput").value.trim();
+      if (!content) return;
+      addHardProblem({ topic: topic || "综合拔高", content, grade: state.grade });
+      renderVaultModal();
+      if (state.messages.length === 0) renderChat();
+    });
+
+    const hardList = loadHardProblems();
+    if (hardList.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "hint-text";
+      empty.textContent =
+        "难题库为空。你可以在上方手动录入真实难题，或在聊天中点「存难题库」收录。";
+      els.vaultBody.appendChild(empty);
+      return;
+    }
+
+    hardList.forEach((item) => {
+      const card = document.createElement("div");
+      card.className = "vault-item";
+      card.innerHTML = `
+        <div class="vault-item-head">
+          <strong style="color:var(--text);font-size:13.5px;">${item.topic}</strong>
+          <span>${item.grade || ""}</span>
+        </div>
+        <div style="font-size:13.5px;color:var(--text-secondary);white-space:pre-wrap;margin-bottom:8px;">${item.content}</div>
+      `;
+
+      const row = document.createElement("div");
+      row.style.display = "flex";
+      row.style.justifyContent = "space-between";
+
+      const refBtn = document.createElement("button");
+      refBtn.className = "pill-btn primary";
+      refBtn.textContent = "参照此题出变式";
+      refBtn.addEventListener("click", () => {
+        els.vaultModal.classList.add("hidden");
+        triggerPractice(
+          item.topic,
+          `请严格参照下面这道真实母题的命题骨架，做一次受控微变形出 1 道拔高变式题（先在内部验算确保答案干净简洁）：\n${item.content}`,
+        );
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.className = "del-btn";
+      delBtn.textContent = "删除";
+      delBtn.addEventListener("click", () => {
+        deleteHardProblem(item.id);
+        renderVaultModal();
+        if (state.messages.length === 0) renderChat();
+      });
+
+      row.appendChild(refBtn);
+      row.appendChild(delBtn);
+      card.appendChild(row);
+      els.vaultBody.appendChild(card);
+    });
+    return;
+  }
+
+  // Tab 3: 错题收藏本
   const list = loadMistakes();
   if (list.length === 0) {
-    els.mistakesList.innerHTML =
-      '<p class="hint-text">还没有收藏错题。平时点小助手回复下方的“收藏到错题本”就能存进来。</p>';
+    els.vaultBody.innerHTML =
+      '<p class="hint-text">还没有收藏错题。平时点回复下方的「存错题本」即可收录。</p>';
     return;
   }
 
   list.forEach((item) => {
     const card = document.createElement("div");
-    card.className = "mistake-item";
+    card.className = "vault-item";
 
     const head = document.createElement("div");
-    head.className = "mistake-item-head";
+    head.className = "vault-item-head";
     head.innerHTML = `<span>${item.time} · ${item.skillName || "学习"}</span>`;
 
     const delBtn = document.createElement("button");
-    delBtn.className = "del-mistake-btn";
+    delBtn.className = "del-btn";
     delBtn.textContent = "删除";
     delBtn.addEventListener("click", () => {
-      const next = loadMistakes().filter((x) => x.id !== item.id);
-      localStorage.setItem(STORAGE_KEYS.mistakes, JSON.stringify(next));
-      renderMistakesModal();
+      deleteMistake(item.id);
+      renderVaultModal();
     });
     head.appendChild(delBtn);
 
@@ -525,35 +729,13 @@ function renderMistakesModal() {
     body.style.padding = "0";
     body.style.border = "none";
     body.style.background = "transparent";
+    body.style.boxShadow = "none";
     body.innerHTML = renderMathMarkdown(item.content);
 
     card.appendChild(head);
     card.appendChild(body);
-    els.mistakesList.appendChild(card);
+    els.vaultBody.appendChild(card);
   });
-}
-
-function loadAllCurricula() {
-  try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEYS.curricula) || "{}");
-  } catch {
-    return {};
-  }
-}
-
-function getGradeCurriculum(grade) {
-  return loadAllCurricula()[grade] || "";
-}
-
-function saveGradeCurriculum(grade, text) {
-  const all = loadAllCurricula();
-  const trimmed = text.trim();
-  if (trimmed) {
-    all[grade] = trimmed;
-  } else {
-    delete all[grade];
-  }
-  localStorage.setItem(STORAGE_KEYS.curricula, JSON.stringify(all));
 }
 
 function openSettings(statusText = "") {
@@ -565,7 +747,8 @@ function openSettings(statusText = "") {
   els.settingsModal.classList.remove("hidden");
 }
 
-// 事件绑定
+/* ==================== 事件绑定 ==================== */
+
 els.gradeSelect.addEventListener("change", (e) => {
   state.grade = e.target.value;
   localStorage.setItem(STORAGE_KEYS.grade, state.grade);
@@ -598,7 +781,7 @@ els.sendBtn.addEventListener("click", () => sendMessage());
 
 els.messageInput.addEventListener("input", () => {
   els.messageInput.style.height = "auto";
-  els.messageInput.style.height = `${Math.min(els.messageInput.scrollHeight, 110)}px`;
+  els.messageInput.style.height = `${Math.min(els.messageInput.scrollHeight, 112)}px`;
 });
 
 els.messageInput.addEventListener("keydown", (e) => {
@@ -608,25 +791,37 @@ els.messageInput.addEventListener("keydown", (e) => {
   }
 });
 
-els.newChatBtn.addEventListener("click", () => {
-  state.messages = [];
-  clearPendingImage();
-  renderChat();
+els.historyBtn.addEventListener("click", () => {
+  renderHistoryDrawer();
+  els.historyDrawer.classList.remove("hidden");
 });
 
-els.mistakesBtn.addEventListener("click", () => {
-  renderMistakesModal();
-  els.mistakesModal.classList.remove("hidden");
+els.historyDrawer.addEventListener("click", (e) => {
+  if (e.target === els.historyDrawer) {
+    els.historyDrawer.classList.add("hidden");
+  }
+});
+
+els.newChatBtn.addEventListener("click", startNewChat);
+
+els.vaultBtn.addEventListener("click", () => {
+  renderVaultModal();
+  els.vaultModal.classList.remove("hidden");
 });
 
 els.tabMistakesBtn.addEventListener("click", () => {
-  state.modalTab = "mistakes";
-  renderMistakesModal();
+  state.vaultTab = "mistakes";
+  renderVaultModal();
 });
 
 els.tabWeaknessBtn.addEventListener("click", () => {
-  state.modalTab = "weakness";
-  renderMistakesModal();
+  state.vaultTab = "weakness";
+  renderVaultModal();
+});
+
+els.tabHardBtn.addEventListener("click", () => {
+  state.vaultTab = "hard";
+  renderVaultModal();
 });
 
 els.settingsBtn.addEventListener("click", () => openSettings());
@@ -680,11 +875,10 @@ els.saveSettingsBtn.addEventListener("click", async () => {
   els.settingsStatus.textContent = "正在测试连接并同步最新学习规则...";
   const ok = await fetchRemoteConfig();
   if (ok) {
-    els.settingsStatus.textContent = "连接成功！已同步最新学习规则。";
+    els.settingsStatus.textContent = "连接成功！已同步最新配置。";
     setTimeout(() => els.settingsModal.classList.add("hidden"), 700);
   } else {
-    els.settingsStatus.textContent =
-      "暂时连不上这个地址，请检查网址是否正确或网络是否正常。";
+    els.settingsStatus.textContent = "暂时连不上该地址，请检查网址或网络。";
   }
 });
 

@@ -13,62 +13,101 @@
       <!-- 顶部导航 -->
       <header class="top-bar">
         <div class="top-left">
-          <div class="top-title" id="appTitle">学习小助手</div>
+          <button class="svg-btn" id="historyBtn" type="button" title="历史对话" aria-label="历史对话">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="3" y1="6" x2="21" y2="6"></line>
+              <line x1="3" y1="12" x2="15" y2="12"></line>
+              <line x1="3" y1="18" x2="18" y2="18"></line>
+            </svg>
+          </button>
+          <span class="top-title" id="appTitle">学习小助手</span>
           <select id="gradeSelect" class="grade-select" aria-label="选择年级"></select>
         </div>
+
         <div class="top-actions">
-          <button class="icon-btn" id="newChatBtn" title="开始新题">新题</button>
-          <button class="icon-btn" id="mistakesBtn" title="错题与薄弱点">错题本</button>
-          <button class="icon-btn" id="settingsBtn" title="设置">设置</button>
+          <button class="svg-btn" id="newChatBtn" type="button" title="新建对话" aria-label="新建对话">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 5v14M5 12h14"></path>
+            </svg>
+          </button>
+          <button class="svg-btn" id="vaultBtn" type="button" title="错题与难题库" aria-label="错题与难题库">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+            </svg>
+          </button>
+          <button class="svg-btn" id="settingsBtn" type="button" title="设置" aria-label="设置">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
         </div>
       </header>
 
-      <!-- Skill 快捷切换栏 -->
-      <nav class="skill-bar" id="skillBar" aria-label="辅导模式"></nav>
+      <!-- Skill 切换栏（4 个精简模式） -->
+      <nav class="skill-bar" id="skillBar" aria-label="学习模式"></nav>
 
       <!-- 对话内容区 -->
       <main class="chat-area" id="chatArea"></main>
 
-      <!-- 待发送图片预览 -->
-      <div class="image-preview-bar hidden" id="imagePreviewBar">
-        <img id="imagePreviewImg" alt="题目预览" />
-        <button class="remove-img-btn" id="removeImgBtn" type="button">删除图片</button>
-      </div>
+      <!-- 底部胶囊输入区 -->
+      <footer class="composer-wrap">
+        <div class="image-preview-bar hidden" id="imagePreviewBar">
+          <img id="imagePreviewImg" alt="题目预览" />
+          <div class="image-preview-info">已添加图片</div>
+          <button class="remove-img-btn" id="removeImgBtn" type="button">移除</button>
+        </div>
 
-      <!-- 底部输入区 -->
-      <footer class="input-bar">
-        <input
-          type="file"
-          id="fileInput"
-          accept="image/*"
-          class="hidden"
-        />
-        <button class="tool-btn" id="cameraBtn" type="button" title="拍照或选图">
-          📷
-        </button>
-        <textarea
-          id="messageInput"
-          rows="1"
-          placeholder="拍一道题发给我，或者说说卡在哪儿了..."
-        ></textarea>
-        <button class="pro-toggle" id="proToggleBtn" type="button" title="遇到难题可开启深度思考">
-          难题
-        </button>
-        <button class="send-btn" id="sendBtn" type="button">发送</button>
+        <div class="composer-box">
+          <input type="file" id="fileInput" accept="image/*" class="hidden" />
+          <button class="composer-icon-btn" id="cameraBtn" type="button" title="拍照或选图" aria-label="拍照或选图">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+              <circle cx="12" cy="13" r="4"></circle>
+            </svg>
+          </button>
+          <textarea
+            id="messageInput"
+            rows="1"
+            placeholder="拍一道题，或直接问某个课内知识点..."
+          ></textarea>
+          <button class="pro-toggle" id="proToggleBtn" type="button" title="开启深度思考模型">
+            深度
+          </button>
+          <button class="send-btn" id="sendBtn" type="button" aria-label="发送">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13"></line>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+            </svg>
+          </button>
+        </div>
       </footer>
     </div>
 
-    <!-- 本地错题本 & 薄弱点掌握度弹窗 -->
-    <div class="modal-backdrop hidden" id="mistakesModal">
+    <!-- 左侧历史对话抽屉 -->
+    <div class="drawer-backdrop hidden" id="historyDrawer">
+      <aside class="drawer-panel">
+        <div class="drawer-header">
+          <h2>历史对话</h2>
+          <button class="close-btn" data-close="historyDrawer" type="button">关闭</button>
+        </div>
+        <div class="drawer-body" id="historyList"></div>
+      </aside>
+    </div>
+
+    <!-- 知识库弹窗：错题本 / 薄弱点 / 难题母题库 -->
+    <div class="modal-backdrop hidden" id="vaultModal">
       <div class="modal-card">
         <div class="modal-header">
           <div class="modal-tabs">
-            <button class="tab-btn active" id="tabMistakesBtn" type="button">收藏错题</button>
-            <button class="tab-btn" id="tabWeaknessBtn" type="button">薄弱点掌握度</button>
+            <button class="tab-btn active" id="tabMistakesBtn" type="button">错题本</button>
+            <button class="tab-btn" id="tabWeaknessBtn" type="button">薄弱点</button>
+            <button class="tab-btn" id="tabHardBtn" type="button">难题库</button>
           </div>
-          <button class="close-btn" data-close="mistakesModal">关闭</button>
+          <button class="close-btn" data-close="vaultModal" type="button">关闭</button>
         </div>
-        <div class="modal-body" id="mistakesList"></div>
+        <div class="modal-body" id="vaultBody"></div>
       </div>
     </div>
 
@@ -76,8 +115,8 @@
     <div class="modal-backdrop hidden" id="settingsModal">
       <div class="modal-card">
         <div class="modal-header">
-          <h2>连接设置</h2>
-          <button class="close-btn" data-close="settingsModal">关闭</button>
+          <h2>设置与课标大纲</h2>
+          <button class="close-btn" data-close="settingsModal" type="button">关闭</button>
         </div>
         <div class="modal-body">
           <label class="field-label" for="apiBaseInput">云端服务地址</label>
@@ -93,14 +132,14 @@
             type="password"
             id="accessCodeInput"
             class="text-input"
-            placeholder="如果云端设置了 ACCESS_CODE，填在这里"
+            placeholder="云端未设口令可留空"
           />
 
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;margin-bottom:6px;">
+          <div class="field-row">
             <label class="field-label" for="curriculumInput" style="margin:0;">
-              当前年级官方课标 / 教材目录（<span id="curriculumGradeLabel"></span>）
+              官方课标 / 教材目录（<span id="curriculumGradeLabel"></span>）
             </label>
-            <button class="action-pill-btn" id="syncCurriculumBtn" type="button">
+            <button class="pill-btn" id="syncCurriculumBtn" type="button">
               从云端同步
             </button>
           </div>
@@ -108,7 +147,7 @@
             id="curriculumInput"
             class="text-input"
             rows="4"
-            placeholder="可粘贴本学期官方教材目录或课标重点（留空则由 AI 按国家现行课标辅导）"
+            placeholder="可粘贴本学期官方教材目录或课标重点（留空则按国家现行课标辅导）"
           ></textarea>
 
           <p class="hint-text" id="settingsStatus"></p>

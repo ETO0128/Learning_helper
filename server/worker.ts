@@ -36,6 +36,7 @@ interface ChatRequestBody {
   usePro?: boolean;
   customCurriculum?: string;
   learningContext?: string;
+  hardProblemsContext?: string;
   messages?: ChatMessage[];
 }
 
@@ -178,6 +179,12 @@ export default {
       if (body.learningContext && body.learningContext.trim()) {
         promptSections.push(
           `【学生历史薄弱点与掌握度缓存（系统自动维护）】\n${body.learningContext.trim()}`,
+        );
+      }
+
+      if (body.hardProblemsContext && body.hardProblemsContext.trim()) {
+        promptSections.push(
+          `【学生收录的真实难题母题库（用于参照命题骨架出受控变式与拔高，严禁凭空瞎编伪难题）】\n${body.hardProblemsContext.trim()}`,
         );
       }
 

@@ -1,6 +1,6 @@
 {
-  "appId": "com.family.mathtutor",
-  "appName": "数学小助手",
+  "appId": "com.family.learninghelper",
+  "appName": "学习小助手",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"
