@@ -1,4 +1,4 @@
-const APP_VERSION = "2.2.0";
+const APP_VERSION = "2.3.0";
 const API_BASE = "https://study.01280309.xyz";
 const CODE_KEY = "lh_parent_app_code";
 

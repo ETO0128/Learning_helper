@@ -11,10 +11,12 @@ import {
   DEFAULT_SKILLS,
 } from "./defaultSkills.js";
 import {
+  SUBJECTS,
   buildLearningContext,
   deleteLearningTopic,
-  extractAndApplyLearnLogs,
+  extractAndApplyAiMetadata,
   getPrioritizedTopics,
+  inferSubjectFromText,
   loadLearningCache,
   markSessionPracticed,
 } from "./learningCache.js";
@@ -24,6 +26,7 @@ import {
   deleteHardProblem,
   deleteMistake,
   deleteSession,
+  formatSessionTitle,
   getGradeCurriculum,
   loadHardProblems,
   loadMistakes,
@@ -46,6 +49,8 @@ function createSessionId() {
 
 const state = {
   sessionId: createSessionId(),
+  sessionSubject: "",
+  sessionTitle: "",
   apiBase: (localStorage.getItem(STORAGE_KEYS.apiBase) || DEFAULT_API_BASE).replace(/\/+$/, ""),
   accessCode: localStorage.getItem(STORAGE_KEYS.accessCode) || DEFAULT_ACCESS_CODE,
   grades: [...DEFAULT_GRADES],
@@ -53,9 +58,10 @@ const state = {
   skills: [...DEFAULT_SKILLS],
   activeSkillId: DEFAULT_SKILLS[0].id,
   historyFilterSkillId: DEFAULT_SKILLS[0].id,
-  moduleDrafts: {}, // { [skillId]: { sessionId, messages } } 实现 4 模块独立上下文不串台
+  moduleDrafts: {}, // { [skillId]: { sessionId, sessionSubject, sessionTitle, messages } }
   usePro: false,
   vaultTab: "mistakes", // 'mistakes' | 'weakness' | 'hard'
+  vaultSubjectFilter: "全部",
   messages: [],
   pendingImage: null,
   isSending: false,
@@ -109,6 +115,8 @@ function getActiveSkill() {
 function persistCurrentSession() {
   upsertSession({
     id: state.sessionId,
+    subject: state.sessionSubject,
+    title: state.sessionTitle,
     grade: state.grade,
     skillId: state.activeSkillId,
     messages: state.messages,
@@ -128,19 +136,23 @@ function renderGradeSelect() {
 
 function switchSkillModule(targetSkillId) {
   if (!targetSkillId || targetSkillId === state.activeSkillId) return;
-  // 保存当前模块的对话草稿
   state.moduleDrafts[state.activeSkillId] = {
     sessionId: state.sessionId,
+    sessionSubject: state.sessionSubject,
+    sessionTitle: state.sessionTitle,
     messages: state.messages,
   };
   state.activeSkillId = targetSkillId;
-  // 恢复目标模块的独立上下文
   const saved = state.moduleDrafts[targetSkillId];
   if (saved) {
     state.sessionId = saved.sessionId;
+    state.sessionSubject = saved.sessionSubject || "";
+    state.sessionTitle = saved.sessionTitle || "";
     state.messages = saved.messages;
   } else {
     state.sessionId = createSessionId();
+    state.sessionSubject = "";
+    state.sessionTitle = "";
     state.messages = [];
   }
   clearPendingImage();
@@ -167,15 +179,51 @@ function renderSkillBar() {
   }
 }
 
-function triggerPractice(topic, customPrompt) {
+function triggerPractice(topic, customPrompt, subject = "") {
   switchSkillModule("practice_review");
-  if (topic) markSessionPracticed(topic);
+  if (topic) markSessionPracticed(topic, subject || state.sessionSubject || "综合");
   const promptText =
     customPrompt ||
     (topic
       ? `请针对「${topic}」出 1 道同类巩固题。`
       : "请根据薄弱点缓存，智能轮换出 1 道巩固题。");
   sendMessage(promptText);
+}
+
+// 串科一键转移：把最后这一轮跨学科对话剥离并无缝转移到一个全新的对应学科会话中
+function moveLastTurnToNewSubjectSession(newSubject, suggestedTitle = "") {
+  if (state.messages.length < 2) return;
+  const lastModel = state.messages[state.messages.length - 1];
+  const lastUser = state.messages[state.messages.length - 2];
+  if (lastUser.role !== "user" || lastModel.role !== "model") return;
+
+  // 从旧会话移除这轮跨科对话并保存旧会话
+  const remaining = state.messages.slice(0, -2);
+  if (remaining.length > 0) {
+    upsertSession({
+      id: state.sessionId,
+      subject: state.sessionSubject,
+      title: state.sessionTitle,
+      grade: state.grade,
+      skillId: state.activeSkillId,
+      messages: remaining,
+    });
+  }
+
+  // 创建新的目标学科会话
+  const cleanModel = { ...lastModel, subjectMismatch: null };
+  state.sessionId = createSessionId();
+  state.sessionSubject = newSubject;
+  state.sessionTitle = formatSessionTitle(newSubject, suggestedTitle || lastUser.text);
+  state.messages = [{ ...lastUser }, cleanModel];
+  state.moduleDrafts[state.activeSkillId] = {
+    sessionId: state.sessionId,
+    sessionSubject: state.sessionSubject,
+    sessionTitle: state.sessionTitle,
+    messages: state.messages,
+  };
+  persistCurrentSession();
+  renderChat();
 }
 
 function renderChat() {
@@ -210,7 +258,7 @@ function renderChat() {
       btn.type = "button";
       btn.className = "quick-card-btn";
       btn.textContent = "练 1 道";
-      btn.addEventListener("click", () => triggerPractice(topWeak.topic));
+      btn.addEventListener("click", () => triggerPractice(topWeak.topic, "", topWeak.subject));
       warmup.appendChild(btn);
       quickWrap.appendChild(warmup);
     }
@@ -300,6 +348,7 @@ function renderChat() {
           msg.detectedTopic
             ? `针对刚才的「${msg.detectedTopic}」，出 1 道换数字的同类巩固题。`
             : "针对刚才讨论的这道题，出 1 道结构相同、数字简洁的同类巩固题。",
+          msg.detectedSubject || state.sessionSubject,
         );
       });
       meta.appendChild(drillBtn);
@@ -310,13 +359,17 @@ function renderChat() {
       saveBtn.className = "pill-btn";
       saveBtn.textContent = "存错题本";
       saveBtn.addEventListener("click", () => {
-        saveMistake(msg.text, msg.skillName || getActiveSkill().name);
+        saveMistake(
+          msg.text,
+          msg.skillName || getActiveSkill().name,
+          msg.detectedSubject || state.sessionSubject,
+        );
         saveBtn.textContent = "已存错题";
         saveBtn.disabled = true;
       });
       meta.appendChild(saveBtn);
 
-      // 一键存入真实难题母题库（取紧邻的上一条用户题目 + 当前解析摘要）
+      // 一键存入真实难题母题库
       const hardBtn = document.createElement("button");
       hardBtn.type = "button";
       hardBtn.className = "pill-btn";
@@ -329,6 +382,7 @@ function renderChat() {
           ? `原题：${prevUser.text}\n要点：${msg.text.slice(0, 260)}`
           : msg.text.slice(0, 400);
         addHardProblem({
+          subject: msg.detectedSubject || state.sessionSubject,
           topic: msg.detectedTopic || "综合拔高",
           content: contentText,
           grade: state.grade,
@@ -339,6 +393,25 @@ function renderChat() {
       meta.appendChild(hardBtn);
 
       row.appendChild(meta);
+
+      // 串科提醒条：当前对话已锁定某学科，但本轮检测到另一个学科
+      if (msg.subjectMismatch && index === state.messages.length - 1) {
+        const alertBar = document.createElement("div");
+        alertBar.className = "subject-alert";
+        alertBar.innerHTML = `<span>检测到切换至「${msg.subjectMismatch.to}」（当前为「${msg.subjectMismatch.from}」对话）</span>`;
+        const moveBtn = document.createElement("button");
+        moveBtn.type = "button";
+        moveBtn.className = "pill-btn primary";
+        moveBtn.textContent = `转到新「${msg.subjectMismatch.to}」对话`;
+        moveBtn.addEventListener("click", () => {
+          moveLastTurnToNewSubjectSession(
+            msg.subjectMismatch.to,
+            msg.subjectMismatch.title,
+          );
+        });
+        alertBar.appendChild(moveBtn);
+        row.appendChild(alertBar);
+      }
     }
 
     els.chatArea.appendChild(row);
@@ -483,6 +556,9 @@ async function sendMessage(overrideText = "") {
       headers["x-access-code"] = state.accessCode;
     }
 
+    const activeSubject =
+      state.sessionSubject || inferSubjectFromText(userMsg.text);
+
     const res = await fetch(`${state.apiBase}/api/chat`, {
       method: "POST",
       headers,
@@ -491,8 +567,8 @@ async function sendMessage(overrideText = "") {
         grade: state.grade,
         usePro: state.usePro,
         customCurriculum: getGradeCurriculum(state.grade),
-        learningContext: buildLearningContext(),
-        hardProblemsContext: buildHardProblemsContext(state.grade),
+        learningContext: buildLearningContext(activeSubject),
+        hardProblemsContext: buildHardProblemsContext(state.grade, activeSubject),
         messages: payloadMessages,
       }),
     });
@@ -507,12 +583,43 @@ async function sendMessage(overrideText = "") {
         isTemp: true,
       });
     } else {
-      const { cleanText, updatedTopics } = extractAndApplyLearnLogs(data.reply);
+      const { cleanText, sessionMeta, updatedTopics } =
+        extractAndApplyAiMetadata(data.reply, activeSubject);
+
+      const detectedSubject =
+        sessionMeta?.subject || updatedTopics[0]?.subject || activeSubject;
+
+      let subjectMismatch = null;
+      if (
+        state.sessionSubject &&
+        state.sessionSubject !== "综合" &&
+        detectedSubject &&
+        detectedSubject !== "综合" &&
+        detectedSubject !== state.sessionSubject
+      ) {
+        subjectMismatch = {
+          from: state.sessionSubject,
+          to: detectedSubject,
+          title: sessionMeta?.title || userMsg.text,
+        };
+      } else if (!state.sessionSubject || state.sessionSubject === "综合") {
+        state.sessionSubject = detectedSubject || "综合";
+      }
+
+      if (!state.sessionTitle && sessionMeta?.title) {
+        state.sessionTitle = formatSessionTitle(
+          state.sessionSubject,
+          sessionMeta.title,
+        );
+      }
+
       state.messages.push({
         role: "model",
         text: cleanText,
         skillName: activeSkill.name,
         detectedTopic: updatedTopics[0]?.topic || "",
+        detectedSubject,
+        subjectMismatch,
       });
       persistCurrentSession();
     }
@@ -601,13 +708,19 @@ function renderHistoryDrawer() {
           : state.skills[0].id;
       state.moduleDrafts[state.activeSkillId] = {
         sessionId: state.sessionId,
+        sessionSubject: state.sessionSubject,
+        sessionTitle: state.sessionTitle,
         messages: state.messages,
       };
       state.activeSkillId = targetSkill;
       state.sessionId = s.id;
+      state.sessionSubject = s.subject || "";
+      state.sessionTitle = s.title || "";
       state.messages = s.messages.map((m) => ({ ...m }));
       state.moduleDrafts[targetSkill] = {
         sessionId: state.sessionId,
+        sessionSubject: state.sessionSubject,
+        sessionTitle: state.sessionTitle,
         messages: state.messages,
       };
       if (s.grade && state.grades.includes(s.grade)) {
@@ -625,9 +738,13 @@ function renderHistoryDrawer() {
 
 function startNewChat() {
   state.sessionId = createSessionId();
+  state.sessionSubject = "";
+  state.sessionTitle = "";
   state.messages = [];
   state.moduleDrafts[state.activeSkillId] = {
     sessionId: state.sessionId,
+    sessionSubject: "",
+    sessionTitle: "",
     messages: state.messages,
   };
   clearPendingImage();
@@ -642,12 +759,32 @@ function renderVaultModal() {
   els.tabHardBtn.classList.toggle("active", state.vaultTab === "hard");
   els.vaultBody.innerHTML = "";
 
+  // 顶部学科筛选条（分学科查看）
+  const filterBar = document.createElement("div");
+  filterBar.className = "subject-filter-bar";
+  ["全部", "数学", "语文", "英语", "物理", "化学", "综合"].forEach((subj) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `drawer-tab${state.vaultSubjectFilter === subj ? " active" : ""}`;
+    btn.textContent = subj;
+    btn.addEventListener("click", () => {
+      state.vaultSubjectFilter = subj;
+      renderVaultModal();
+    });
+    filterBar.appendChild(btn);
+  });
+  els.vaultBody.appendChild(filterBar);
+
   // Tab 1: 薄弱点掌握度
   if (state.vaultTab === "weakness") {
-    const cache = loadLearningCache().sort((a, b) => b.weight - a.weight);
+    const cache = loadLearningCache(state.vaultSubjectFilter).sort(
+      (a, b) => b.weight - a.weight,
+    );
     if (cache.length === 0) {
-      els.vaultBody.innerHTML =
-        '<p class="hint-text">暂无薄弱点记录。平时查草稿、解题或复习练题时会自动静默更新。</p>';
+      const p = document.createElement("p");
+      p.className = "hint-text";
+      p.textContent = "该学科暂无薄弱点记录。平时查草稿、解题或复习练题时会自动按学科静默更新。";
+      els.vaultBody.appendChild(p);
       return;
     }
 
@@ -657,7 +794,7 @@ function renderVaultModal() {
       const isMastered = item.weight <= 0.4;
       card.innerHTML = `
         <div class="vault-item-head">
-          <strong style="color:var(--text);font-size:14px;">${item.topic}</strong>
+          <strong style="color:var(--text);font-size:14px;">[${item.subject || "综合"}] ${item.topic}</strong>
           <span class="badge ${isMastered ? "badge-ok" : "badge-weak"}">
             ${isMastered ? "已掌握 · 低频复习" : `待巩固 · 权重 ${item.weight}/5`}
           </span>
@@ -674,14 +811,14 @@ function renderVaultModal() {
       drillBtn.textContent = "练 1 道";
       drillBtn.addEventListener("click", () => {
         els.vaultModal.classList.add("hidden");
-        triggerPractice(item.topic);
+        triggerPractice(item.topic, "", item.subject);
       });
 
       const delBtn = document.createElement("button");
       delBtn.className = "del-btn";
       delBtn.textContent = "移除";
       delBtn.addEventListener("click", () => {
-        deleteLearningTopic(item.topic);
+        deleteLearningTopic(item.topic, item.subject);
         renderVaultModal();
       });
 
@@ -697,29 +834,42 @@ function renderVaultModal() {
   if (state.vaultTab === "hard") {
     const addBox = document.createElement("div");
     addBox.className = "vault-add-box";
+    const subjectOpts = SUBJECTS.map(
+      (s) =>
+        `<option value="${s}"${(state.vaultSubjectFilter !== "全部" ? state.vaultSubjectFilter : "数学") === s ? " selected" : ""}>${s}</option>`,
+    ).join("");
     addBox.innerHTML = `
-      <div style="font-size:13px;font-weight:600;color:var(--primary);margin-bottom:6px;">录入真实考试/教辅难题（作为拔高母题参考）</div>
-      <input type="text" id="hardTopicInput" class="text-input" placeholder="知识点标签（如：分数工程综合、圆柱等积变形）" style="margin-bottom:8px;background:#fff;" />
+      <div style="font-size:13px;font-weight:600;color:var(--primary);margin-bottom:6px;">录入真实考试/教辅难题（按学科独立归档）</div>
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
+        <select id="hardSubjectSelect" class="text-input" style="width:92px;background:#fff;padding:8px;">${subjectOpts}</select>
+        <input type="text" id="hardTopicInput" class="text-input" placeholder="知识点标签（如：分数工程综合）" style="flex:1;background:#fff;" />
+      </div>
       <textarea id="hardContentInput" class="text-input" rows="3" placeholder="粘贴或输入一道真实难题原题..." style="margin-bottom:8px;background:#fff;"></textarea>
       <button class="primary-btn" id="addHardSubmitBtn" type="button">加入难题库</button>
     `;
     els.vaultBody.appendChild(addBox);
 
     addBox.querySelector("#addHardSubmitBtn").addEventListener("click", () => {
+      const subject = addBox.querySelector("#hardSubjectSelect").value;
       const topic = addBox.querySelector("#hardTopicInput").value.trim();
       const content = addBox.querySelector("#hardContentInput").value.trim();
       if (!content) return;
-      addHardProblem({ topic: topic || "综合拔高", content, grade: state.grade });
+      addHardProblem({
+        subject,
+        topic: topic || "综合拔高",
+        content,
+        grade: state.grade,
+      });
       renderVaultModal();
       if (state.messages.length === 0) renderChat();
     });
 
-    const hardList = loadHardProblems();
+    const hardList = loadHardProblems(state.vaultSubjectFilter);
     if (hardList.length === 0) {
       const empty = document.createElement("p");
       empty.className = "hint-text";
       empty.textContent =
-        "难题库为空。你可以在上方手动录入真实难题，或在聊天中点「存难题库」收录。";
+        "该学科难题库为空。你可以在上方手动录入真实难题，或在聊天中点「存难题库」收录。";
       els.vaultBody.appendChild(empty);
       return;
     }
@@ -729,7 +879,7 @@ function renderVaultModal() {
       card.className = "vault-item";
       card.innerHTML = `
         <div class="vault-item-head">
-          <strong style="color:var(--text);font-size:13.5px;">${item.topic}</strong>
+          <strong style="color:var(--text);font-size:13.5px;">[${item.subject || "综合"}] ${item.topic}</strong>
           <span>${item.grade || ""}</span>
         </div>
         <div style="font-size:13.5px;color:var(--text-secondary);white-space:pre-wrap;margin-bottom:8px;">${item.content}</div>
@@ -747,6 +897,7 @@ function renderVaultModal() {
         triggerPractice(
           item.topic,
           `请严格参照下面这道真实母题的命题骨架，做一次受控微变形出 1 道拔高变式题（先在内部验算确保答案干净简洁）：\n${item.content}`,
+          item.subject,
         );
       });
 
@@ -754,7 +905,7 @@ function renderVaultModal() {
       delBtn.className = "del-btn";
       delBtn.textContent = "删除";
       delBtn.addEventListener("click", () => {
-        deleteHardProblem(item.id);
+        deleteHardProblem(item.id, item.subject);
         renderVaultModal();
         if (state.messages.length === 0) renderChat();
       });
@@ -768,10 +919,12 @@ function renderVaultModal() {
   }
 
   // Tab 3: 错题收藏本
-  const list = loadMistakes();
+  const list = loadMistakes(state.vaultSubjectFilter);
   if (list.length === 0) {
-    els.vaultBody.innerHTML =
-      '<p class="hint-text">还没有收藏错题。平时点回复下方的「存错题本」即可收录。</p>';
+    const p = document.createElement("p");
+    p.className = "hint-text";
+    p.textContent = "该学科还没有收藏错题。平时点回复下方的「存错题本」即可收录。";
+    els.vaultBody.appendChild(p);
     return;
   }
 
@@ -781,7 +934,7 @@ function renderVaultModal() {
 
     const head = document.createElement("div");
     head.className = "vault-item-head";
-    head.innerHTML = `<span>${item.time} · ${item.skillName || "学习"}</span>`;
+    head.innerHTML = `<span>[${item.subject || "综合"}] ${item.time} · ${item.skillName || "学习"}</span>`;
 
     const delBtn = document.createElement("button");
     delBtn.className = "del-btn";
