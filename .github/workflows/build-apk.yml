@@ -31,11 +31,10 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Cache Android debug keystore (consistent APK signature for smooth updates)
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-v1
+      - name: Install fixed Android debug keystore
+        run: |
+          mkdir -p ~/.android
+          cp signing/debug.keystore ~/.android/debug.keystore
 
       - name: Install dependencies & build student web bundle
         working-directory: app
@@ -86,11 +85,10 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Cache Android debug keystore (consistent APK signature for smooth updates)
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-v1
+      - name: Install fixed Android debug keystore
+        run: |
+          mkdir -p ~/.android
+          cp signing/debug.keystore ~/.android/debug.keystore
 
       - name: Install dependencies & build parent web bundle
         working-directory: parent-app

@@ -1,6 +1,6 @@
 {
-  "version": "2.4.0",
-  "releaseNotes": "新增云端防刷限流与防爆破保护、学生端内置访问暗码、XSS安全清洗、弱网超时兜底及Prompt防越狱守卫",
+  "version": "2.4.1",
+  "releaseNotes": "固定30年有效期的统一安卓签名密钥，彻底解决后续自动更新签名不一致问题",
   "githubRepo": "ETO0128/Learning_helper",
   "appTitle": "学习小助手",
   "defaultGrade": "小学六年级",
