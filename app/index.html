@@ -6,16 +6,19 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <title>六年级数学小助手</title>
+    <title>学习小助手</title>
   </head>
   <body>
     <div id="app">
       <!-- 顶部导航 -->
       <header class="top-bar">
-        <div class="top-title" id="appTitle">六年级数学小助手</div>
+        <div class="top-left">
+          <div class="top-title" id="appTitle">学习小助手</div>
+          <select id="gradeSelect" class="grade-select" aria-label="选择年级"></select>
+        </div>
         <div class="top-actions">
           <button class="icon-btn" id="newChatBtn" title="开始新题">新题</button>
-          <button class="icon-btn" id="mistakesBtn" title="错题本">错题本</button>
+          <button class="icon-btn" id="mistakesBtn" title="错题与薄弱点">错题本</button>
           <button class="icon-btn" id="settingsBtn" title="设置">设置</button>
         </div>
       </header>
@@ -55,11 +58,14 @@
       </footer>
     </div>
 
-    <!-- 本地错题本弹窗 -->
+    <!-- 本地错题本 & 薄弱点掌握度弹窗 -->
     <div class="modal-backdrop hidden" id="mistakesModal">
       <div class="modal-card">
         <div class="modal-header">
-          <h2>本地错题本</h2>
+          <div class="modal-tabs">
+            <button class="tab-btn active" id="tabMistakesBtn" type="button">收藏错题</button>
+            <button class="tab-btn" id="tabWeaknessBtn" type="button">薄弱点掌握度</button>
+          </div>
           <button class="close-btn" data-close="mistakesModal">关闭</button>
         </div>
         <div class="modal-body" id="mistakesList"></div>
@@ -89,6 +95,21 @@
             class="text-input"
             placeholder="如果云端设置了 ACCESS_CODE，填在这里"
           />
+
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;margin-bottom:6px;">
+            <label class="field-label" for="curriculumInput" style="margin:0;">
+              当前年级官方课标 / 教材目录（<span id="curriculumGradeLabel"></span>）
+            </label>
+            <button class="action-pill-btn" id="syncCurriculumBtn" type="button">
+              从云端同步
+            </button>
+          </div>
+          <textarea
+            id="curriculumInput"
+            class="text-input"
+            rows="4"
+            placeholder="可粘贴本学期官方教材目录或课标重点（留空则由 AI 按国家现行课标辅导）"
+          ></textarea>
 
           <p class="hint-text" id="settingsStatus"></p>
           <button class="primary-btn" id="saveSettingsBtn" type="button">

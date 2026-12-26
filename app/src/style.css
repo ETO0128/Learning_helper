@@ -9,6 +9,10 @@
   --user-bubble: #2563eb;
   --user-text: #ffffff;
   --danger: #dc2626;
+  --ok: #15803d;
+  --ok-soft: #f0fdf4;
+  --warn: #b45309;
+  --warn-soft: #fffbeb;
 }
 
 * {
@@ -25,7 +29,7 @@ body {
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
   font-size: 16px;
-  line-height: 1.55;
+  line-height: 1.6;
 }
 
 #app {
@@ -42,19 +46,40 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: calc(10px + env(safe-area-inset-top)) 12px 10px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 
+.top-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .top-title {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.grade-select {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 4px 6px;
+  font-size: 12px;
+  max-width: 112px;
+  outline: none;
 }
 
 .top-actions {
   display: flex;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .icon-btn {
@@ -62,7 +87,7 @@ body {
   background: var(--surface);
   color: var(--text);
   border-radius: 8px;
-  padding: 5px 10px;
+  padding: 5px 9px;
   font-size: 13px;
   cursor: pointer;
 }
@@ -130,10 +155,42 @@ body {
   font-size: 15px;
 }
 
+.warmup-card {
+  background: var(--primary-soft);
+  border: 1px solid #bfdbfe;
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.warmup-card-title {
+  font-weight: 600;
+  color: var(--primary);
+  margin-bottom: 4px;
+}
+
+.warmup-card-sub {
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+
+.warmup-btn {
+  border: none;
+  background: var(--primary);
+  color: #fff;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
 .msg-row {
   display: flex;
   flex-direction: column;
-  max-width: 88%;
+  max-width: 90%;
 }
 
 .msg-row.user {
@@ -147,7 +204,7 @@ body {
 }
 
 .msg-bubble {
-  padding: 10px 14px;
+  padding: 11px 14px;
   border-radius: 14px;
   word-break: break-word;
   font-size: 15px;
@@ -167,7 +224,7 @@ body {
 }
 
 .msg-bubble p {
-  margin: 0 0 8px;
+  margin: 0 0 10px;
 }
 
 .msg-bubble p:last-child {
@@ -176,8 +233,12 @@ body {
 
 .msg-bubble ul,
 .msg-bubble ol {
-  margin: 4px 0 8px;
+  margin: 4px 0 10px;
   padding-left: 20px;
+}
+
+.msg-bubble li {
+  margin-bottom: 4px;
 }
 
 .msg-img {
@@ -190,19 +251,26 @@ body {
 
 .msg-meta {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-top: 4px;
+  margin-top: 5px;
   font-size: 12px;
   color: var(--muted);
 }
 
-.save-mistake-btn {
-  border: none;
-  background: transparent;
+.action-pill-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
   color: var(--primary);
+  border-radius: 999px;
   font-size: 12px;
-  padding: 2px 4px;
+  padding: 3px 10px;
   cursor: pointer;
+}
+
+.action-pill-btn:disabled {
+  color: var(--muted);
+  cursor: default;
 }
 
 .math-block {
@@ -351,6 +419,28 @@ body {
   font-size: 16px;
 }
 
+.modal-tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.tab-btn {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tab-btn.active {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
 .close-btn {
   border: 1px solid var(--border);
   background: var(--bg);
@@ -416,9 +506,28 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   font-size: 12px;
   color: var(--muted);
   margin-bottom: 6px;
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.badge-weak {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.badge-ok {
+  background: var(--ok-soft);
+  color: var(--ok);
 }
 
 .del-mistake-btn {

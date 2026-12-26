@@ -1,9 +1,10 @@
-// Cloudflare Workers 云端转发与 Skill 热更新服务
+// Cloudflare Workers 云端转发、动态年级课标接口与 Skill 热更新服务
 // 在 Cloudflare 后台 Settings -> Variables and Secrets 中配置：
 //   GEMINI_API_KEY  - 必填（Secret），Google AI Studio 申请的 API Key
 //   ACCESS_CODE     - 选填（Secret），简单访问口令；不填则默认免口令直接可用
 
 import skillsConfig from "../config/skills.json";
+import curriculumConfig from "../config/curriculum.json";
 
 export interface Env {
   GEMINI_API_KEY?: string;
@@ -31,7 +32,10 @@ interface ChatMessage {
 
 interface ChatRequestBody {
   skillId?: string;
+  grade?: string;
   usePro?: boolean;
+  customCurriculum?: string;
+  learningContext?: string;
   messages?: ChatMessage[];
 }
 
@@ -59,6 +63,8 @@ export default {
     }
 
     const url = new URL(req.url);
+    const grades = curriculumConfig.grades;
+    const outlines = curriculumConfig.outlines as Record<string, string>;
 
     // 1. 健康检查
     if (url.pathname === "/" || url.pathname === "/api/health") {
@@ -71,11 +77,13 @@ export default {
       });
     }
 
-    // 2. Skill 与前端配置热更新接口
+    // 2. Skill、年级列表与前端配置热更新接口
     if (url.pathname === "/api/config" && req.method === "GET") {
       return jsonResponse({
         version: skillsConfig.version,
         appTitle: skillsConfig.appTitle,
+        defaultGrade: skillsConfig.defaultGrade,
+        grades,
         skills: skillsConfig.skills.map((s) => ({
           id: s.id,
           name: s.name,
@@ -86,7 +94,24 @@ export default {
       });
     }
 
-    // 3. Gemini 对话转发接口
+    // 3. 分年级官方课标大纲拉取接口（供 App 内按年级同步更新）
+    if (url.pathname === "/api/curriculum" && req.method === "GET") {
+      const requestedGrade = url.searchParams.get("grade")?.trim();
+      if (requestedGrade) {
+        return jsonResponse({
+          version: curriculumConfig.version,
+          grade: requestedGrade,
+          outline: outlines[requestedGrade] || "",
+        });
+      }
+      return jsonResponse({
+        version: curriculumConfig.version,
+        grades,
+        outlines,
+      });
+    }
+
+    // 4. Gemini 对话转发接口
     if (url.pathname === "/api/chat" && req.method === "POST") {
       if (!checkAccessCode(req, env)) {
         return jsonResponse(
@@ -118,17 +143,49 @@ export default {
         return jsonResponse({ error: "还没有输入题目或问题哦。" }, 400);
       }
 
+      const grade =
+        body.grade && grades.includes(body.grade)
+          ? body.grade
+          : skillsConfig.defaultGrade;
+
+      // 优先使用 App 内更新的官方课标/教材目录，其次使用云端接口配置
+      const curriculumText =
+        body.customCurriculum?.trim() || outlines[grade]?.trim() || "";
+
       const skill =
         skillsConfig.skills.find((s) => s.id === body.skillId) ??
         skillsConfig.skills[0];
 
-      const fullSystemPrompt = `${skillsConfig.systemPrompt}\n\n${skill.prompt}`;
+      const baseSystemPrompt = skillsConfig.systemPrompt.replaceAll(
+        "{{GRADE}}",
+        grade,
+      );
+
+      const promptSections = [baseSystemPrompt];
+
+      if (curriculumText) {
+        promptSections.push(
+          `【当前年级（${grade}）官方课标与教材大纲参考】\n${curriculumText}`,
+        );
+      } else {
+        promptSections.push(
+          `【当前年级（${grade}）课标参考】请严格参照中国教育部现行【${grade}】官方课程标准与主流教材知识点体系进行辅导。`,
+        );
+      }
+
+      promptSections.push(skill.prompt);
+
+      if (body.learningContext && body.learningContext.trim()) {
+        promptSections.push(
+          `【学生历史薄弱点与掌握度缓存（系统自动维护）】\n${body.learningContext.trim()}`,
+        );
+      }
+
+      const fullSystemPrompt = promptSections.join("\n\n");
       const model = skillsConfig.defaultModel;
       const thinkingLevel = body.usePro ? "high" : "low";
 
-      // 限制最近 16 轮对话，避免上下文过长
       const trimmedMessages = messages.slice(-16);
-
       const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
       try {
@@ -145,7 +202,7 @@ export default {
             contents: trimmedMessages,
             generationConfig: {
               temperature: 0.4,
-              maxOutputTokens: 1536,
+              maxOutputTokens: 2048,
               thinkingConfig: {
                 thinkingLevel,
               },
@@ -196,6 +253,7 @@ export default {
         return jsonResponse({
           reply,
           model,
+          grade,
           thinkingLevel,
           skillId: skill.id,
         });
