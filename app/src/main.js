@@ -1,6 +1,7 @@
 import "katex/dist/katex.min.css";
 import "./style.css";
 import { Capacitor } from "@capacitor/core";
+import { Browser } from "@capacitor/browser";
 import { Camera, CameraResultType, CameraSource } from "@capacitor/camera";
 import {
   APP_VERSION,
@@ -1162,8 +1163,16 @@ async function checkAppUpdate() {
     const data = await res.json();
     if (data.version && isNewerVersion(data.version, APP_VERSION)) {
       els.updateText.textContent = `发现新版本 v${data.version}`;
-      els.updateDownloadBtn.onclick = () => {
+      els.updateDownloadBtn.onclick = async () => {
         const url = data.studentApkUrl || `${state.apiBase}/download/student.apk`;
+        if (Capacitor.isNativePlatform()) {
+          try {
+            await Browser.open({ url });
+            return;
+          } catch {
+            // fallback
+          }
+        }
         window.open(url, "_blank");
       };
       els.updateDismissBtn.onclick = () => {

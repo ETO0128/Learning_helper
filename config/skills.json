@@ -1,6 +1,6 @@
 {
-  "version": "2.3.0",
-  "releaseNotes": "薄弱点与难题库按学科独立存储、会话自动按[学科]规范命名、支持串科提醒与一键转移对话",
+  "version": "2.3.1",
+  "releaseNotes": "修复安卓应用内点击立即更新报下载失败的问题（改用系统外部浏览器拉起原生下载）",
   "githubRepo": "ETO0128/Learning_helper",
   "appTitle": "学习小助手",
   "defaultGrade": "小学六年级",

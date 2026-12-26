@@ -1,4 +1,7 @@
-const APP_VERSION = "2.3.0";
+import { Capacitor } from "@capacitor/core";
+import { Browser } from "@capacitor/browser";
+
+const APP_VERSION = "2.3.1";
 const API_BASE = "https://study.01280309.xyz";
 const CODE_KEY = "lh_parent_app_code";
 
@@ -140,8 +143,17 @@ function isNewerVersion(remote, local) {
       const text = document.getElementById("updateText");
       const btn = document.getElementById("updateDownloadBtn");
       text.textContent = `发现新版本 v${data.version}`;
-      btn.onclick = () => {
-        window.open(data.parentApkUrl || `${API_BASE}/download/parent.apk`, "_blank");
+      btn.onclick = async () => {
+        const url = data.parentApkUrl || `${API_BASE}/download/parent.apk`;
+        if (Capacitor.isNativePlatform()) {
+          try {
+            await Browser.open({ url });
+            return;
+          } catch {
+            // fallback
+          }
+        }
+        window.open(url, "_blank");
       };
       card.classList.remove("hidden");
     }
