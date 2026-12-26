@@ -1,5 +1,7 @@
 import "katex/dist/katex.min.css";
 import "./style.css";
+import { Capacitor } from "@capacitor/core";
+import { Camera, CameraResultType, CameraSource } from "@capacitor/camera";
 import {
   DEFAULT_ACCESS_CODE,
   DEFAULT_API_BASE,
@@ -755,7 +757,42 @@ els.gradeSelect.addEventListener("change", (e) => {
   if (state.messages.length === 0) renderChat();
 });
 
-els.cameraBtn.addEventListener("click", () => els.fileInput.click());
+els.cameraBtn.addEventListener("click", async () => {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const photo = await Camera.getPhoto({
+        quality: 82,
+        width: 1280,
+        allowEditing: false,
+        resultType: CameraResultType.DataUrl,
+        source: CameraSource.Prompt,
+        promptLabelHeader: "添加题目图片",
+        promptLabelPicture: "直接拍照",
+        promptLabelPhoto: "从相册选择",
+        promptLabelCancel: "取消",
+      });
+      if (photo?.dataUrl) {
+        const parts = photo.dataUrl.split(",");
+        const mimeMatch = parts[0].match(/data:(.*?);base64/);
+        state.pendingImage = {
+          dataUrl: photo.dataUrl,
+          mimeType: mimeMatch ? mimeMatch[1] : "image/jpeg",
+          base64: parts[1],
+        };
+        els.imagePreviewImg.src = photo.dataUrl;
+        els.imagePreviewBar.classList.remove("hidden");
+      }
+    } catch (err) {
+      // 用户主动取消拍照时不弹错误提示
+      const msg = String(err?.message || err || "");
+      if (!msg.toLowerCase().includes("cancel")) {
+        els.fileInput.click();
+      }
+    }
+    return;
+  }
+  els.fileInput.click();
+});
 
 els.fileInput.addEventListener("change", async (e) => {
   const file = e.target.files?.[0];
