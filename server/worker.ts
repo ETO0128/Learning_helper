@@ -212,7 +212,7 @@ export default {
         };
         if (model.startsWith("gemini-4")) {
           generationConfig.thinkingConfig = {
-            thinkingLevel: body.usePro ? "high" : "low",
+            thinkingLevel: body.usePro ? "high" : "medium",
           };
         }
 
@@ -230,7 +230,7 @@ export default {
               contents: trimmedMessages,
               generationConfig,
             }),
-            signal: AbortSignal.timeout(15000),
+            signal: AbortSignal.timeout(35000),
           });
 
           lastStatus = geminiRes.status;
