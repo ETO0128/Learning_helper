@@ -54,12 +54,21 @@ jobs:
             sed -i 's/<uses-permission android:name="android.permission.INTERNET" \/>/<uses-permission android:name="android.permission.INTERNET" \/>\n    <uses-permission android:name="android.permission.CAMERA" \/>/' "$MANIFEST"
           fi
 
-      - name: Build Student Debug APK
+      - name: Build & Sign Student APK with fixed keystore
         working-directory: app/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk learning-helper-student.apk
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
+          "$BUILD_TOOLS/zipalign" -f -p 4 app/build/outputs/apk/debug/app-debug.apk app-aligned.apk
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks ../../signing/debug.keystore \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out learning-helper-student.apk \
+            app-aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --print-certs learning-helper-student.apk | grep "LearningHelper"
 
       - name: Upload Student APK artifact
         uses: actions/upload-artifact@v4
@@ -104,12 +113,21 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Build Parent Debug APK
+      - name: Build & Sign Parent APK with fixed keystore
         working-directory: parent-app/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk learning-helper-parent.apk
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
+          "$BUILD_TOOLS/zipalign" -f -p 4 app/build/outputs/apk/debug/app-debug.apk app-aligned.apk
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks ../../signing/debug.keystore \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out learning-helper-parent.apk \
+            app-aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --print-certs learning-helper-parent.apk | grep "LearningHelper"
 
       - name: Upload Parent APK artifact
         uses: actions/upload-artifact@v4

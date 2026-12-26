@@ -1,6 +1,6 @@
 {
-  "version": "2.4.2",
-  "releaseNotes": "修复部分安卓 WebView 不支持 AbortSignal.timeout 导致发送瞬间提示网络断开的问题",
+  "version": "2.4.3",
+  "releaseNotes": "改用 apksigner 强制固定证书签名并校验，彻底根治覆盖更新签名不一致问题",
   "githubRepo": "ETO0128/Learning_helper",
   "appTitle": "学习小助手",
   "defaultGrade": "小学六年级",
