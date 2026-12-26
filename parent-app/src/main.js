@@ -1,3 +1,4 @@
+const APP_VERSION = "2.2.0";
 const API_BASE = "https://study.01280309.xyz";
 const CODE_KEY = "lh_parent_app_code";
 
@@ -117,6 +118,37 @@ switchCodeBtn.addEventListener("click", () => {
 const savedCode = localStorage.getItem(CODE_KEY) || "";
 codeInput.value = savedCode;
 loadSummary(savedCode);
+
+// 自动检测家长端新版本
+function isNewerVersion(remote, local) {
+  const r = String(remote || "0.0.0").split(".").map((n) => parseInt(n, 10) || 0);
+  const l = String(local || "0.0.0").split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((r[i] || 0) > (l[i] || 0)) return true;
+    if ((r[i] || 0) < (l[i] || 0)) return false;
+  }
+  return false;
+}
+
+(async function checkParentUpdate() {
+  try {
+    const res = await fetch(`${API_BASE}/api/version`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.version && isNewerVersion(data.version, APP_VERSION)) {
+      const card = document.getElementById("updateCard");
+      const text = document.getElementById("updateText");
+      const btn = document.getElementById("updateDownloadBtn");
+      text.textContent = `发现新版本 v${data.version}`;
+      btn.onclick = () => {
+        window.open(data.parentApkUrl || `${API_BASE}/download/parent.apk`, "_blank");
+      };
+      card.classList.remove("hidden");
+    }
+  } catch {
+    // ignore
+  }
+})();
 
 // AI 督学参谋对话
 const aiChatLog = document.getElementById("aiChatLog");

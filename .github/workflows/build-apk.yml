@@ -6,8 +6,12 @@ on:
     paths:
       - 'app/**'
       - 'parent-app/**'
+      - 'config/skills.json'
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-student-apk:
@@ -26,6 +30,12 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
+
+      - name: Cache Android debug keystore (consistent APK signature for smooth updates)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
 
       - name: Install dependencies & build student web bundle
         working-directory: app
@@ -50,12 +60,13 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk learning-helper-student.apk
 
       - name: Upload Student APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: learning-helper-student-apk
-          path: app/android/app/build/outputs/apk/debug/app-debug.apk
+          path: app/android/learning-helper-student.apk
           retention-days: 30
 
   build-parent-apk:
@@ -74,6 +85,12 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
+
+      - name: Cache Android debug keystore (consistent APK signature for smooth updates)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
 
       - name: Install dependencies & build parent web bundle
         working-directory: parent-app
@@ -94,10 +111,37 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk learning-helper-parent.apk
 
       - name: Upload Parent APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: learning-helper-parent-apk
-          path: parent-app/android/app/build/outputs/apk/debug/app-debug.apk
+          path: parent-app/android/learning-helper-parent.apk
           retention-days: 30
+
+  publish-release:
+    needs: [ build-student-apk, build-parent-apk ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Student APK
+        uses: actions/download-artifact@v4
+        with:
+          name: learning-helper-student-apk
+          path: release-assets
+
+      - name: Download Parent APK
+        uses: actions/download-artifact@v4
+        with:
+          name: learning-helper-parent-apk
+          path: release-assets
+
+      - name: Publish latest GitHub Release with raw APKs
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest APKs (Auto-Update)
+          make_latest: true
+          files: |
+            release-assets/learning-helper-student.apk
+            release-assets/learning-helper-parent.apk

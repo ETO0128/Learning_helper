@@ -3,6 +3,7 @@ import "./style.css";
 import { Capacitor } from "@capacitor/core";
 import { Camera, CameraResultType, CameraSource } from "@capacitor/camera";
 import {
+  APP_VERSION,
   DEFAULT_ACCESS_CODE,
   DEFAULT_API_BASE,
   DEFAULT_GRADE,
@@ -64,6 +65,10 @@ const els = {
   appTitle: document.getElementById("appTitle"),
   gradeSelect: document.getElementById("gradeSelect"),
   skillBar: document.getElementById("skillBar"),
+  updateBanner: document.getElementById("updateBanner"),
+  updateText: document.getElementById("updateText"),
+  updateDownloadBtn: document.getElementById("updateDownloadBtn"),
+  updateDismissBtn: document.getElementById("updateDismissBtn"),
   chatArea: document.getElementById("chatArea"),
   fileInput: document.getElementById("fileInput"),
   cameraBtn: document.getElementById("cameraBtn"),
@@ -986,8 +991,41 @@ els.saveSettingsBtn.addEventListener("click", async () => {
   }
 });
 
+function isNewerVersion(remote, local) {
+  const r = String(remote || "0.0.0").split(".").map((n) => parseInt(n, 10) || 0);
+  const l = String(local || "0.0.0").split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((r[i] || 0) > (l[i] || 0)) return true;
+    if ((r[i] || 0) < (l[i] || 0)) return false;
+  }
+  return false;
+}
+
+async function checkAppUpdate() {
+  if (!state.apiBase) return;
+  try {
+    const res = await fetch(`${state.apiBase}/api/version`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.version && isNewerVersion(data.version, APP_VERSION)) {
+      els.updateText.textContent = `发现新版本 v${data.version}`;
+      els.updateDownloadBtn.onclick = () => {
+        const url = data.studentApkUrl || `${state.apiBase}/download/student.apk`;
+        window.open(url, "_blank");
+      };
+      els.updateDismissBtn.onclick = () => {
+        els.updateBanner.classList.add("hidden");
+      };
+      els.updateBanner.classList.remove("hidden");
+    }
+  } catch {
+    // 静默忽略检测失败
+  }
+}
+
 // 初始化
 renderGradeSelect();
 renderSkillBar();
 renderChat();
 fetchRemoteConfig();
+checkAppUpdate();

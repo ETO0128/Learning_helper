@@ -151,7 +151,7 @@
         color: var(--text);
         border: 1px solid var(--border);
       }
-      .hidden { display: none; }
+      .hidden { display: none !important; }
     </style>
   </head>
   <body>
@@ -162,6 +162,11 @@
           <button class="btn-ghost" id="refreshBtn" type="button">刷新</button>
           <button class="btn-ghost" id="switchCodeBtn" type="button">口令</button>
         </div>
+      </div>
+
+      <div class="card hidden" id="updateCard" style="background:#edf2ff;border-color:rgba(59,91,219,.25);display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;">
+        <div style="font-size:14px;color:#3b5bdb;font-weight:600;" id="updateText">发现家长端新版本</div>
+        <button class="btn-primary" id="updateDownloadBtn" type="button" style="padding:7px 14px;font-size:13.5px;">立即更新</button>
       </div>
 
       <div class="card hidden" id="loginCard">

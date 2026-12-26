@@ -411,6 +411,63 @@ export default {
       });
     }
 
+    // 1.5 自动检测更新版本接口
+    if (url.pathname === "/api/version" && req.method === "GET") {
+      const origin = url.origin;
+      return jsonResponse({
+        version: skillsConfig.version,
+        releaseNotes: skillsConfig.releaseNotes || "常规体验优化与问题修复",
+        studentApkUrl: `${origin}/download/student.apk`,
+        parentApkUrl: `${origin}/download/parent.apk`,
+      });
+    }
+
+    // 1.6 国内免梯子流式反代下载 GitHub Release 最新裸 APK
+    if (
+      (url.pathname === "/download/student.apk" ||
+        url.pathname === "/download/parent.apk") &&
+      req.method === "GET"
+    ) {
+      const repo = skillsConfig.githubRepo || "ETO0128/Learning_helper";
+      const fileName =
+        url.pathname === "/download/student.apk"
+          ? "learning-helper-student.apk"
+          : "learning-helper-parent.apk";
+      const ghUrl = `https://github.com/${repo}/releases/download/latest/${fileName}`;
+
+      try {
+        const upstream = await fetch(ghUrl, {
+          redirect: "follow",
+          headers: { "User-Agent": "LearningHelper-Updater/1.0" },
+        });
+        if (!upstream.ok || !upstream.body) {
+          return jsonResponse(
+            {
+              error: `暂未找到最新安装包（状态码 ${upstream.status}），请稍等 GitHub Actions 发布完成。`,
+            },
+            404,
+          );
+        }
+        const headers = new Headers();
+        headers.set(
+          "Content-Type",
+          "application/vnd.android.package-archive",
+        );
+        headers.set(
+          "Content-Disposition",
+          `attachment; filename="${fileName}"`,
+        );
+        const len = upstream.headers.get("content-length");
+        if (len) headers.set("Content-Length", len);
+        return new Response(upstream.body, { status: 200, headers });
+      } catch {
+        return jsonResponse(
+          { error: "下载服务暂时繁忙，请稍后再试。" },
+          502,
+        );
+      }
+    }
+
     // 2. 免安装家长督促看板网页
     if (url.pathname === "/parent" && req.method === "GET") {
       return new Response(renderParentHtml(), {

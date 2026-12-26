@@ -159,6 +159,45 @@ body {
   font-weight: 600;
 }
 
+/* 自动更新提示条 */
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--primary-soft);
+  border-bottom: 1px solid rgba(59, 91, 219, 0.2);
+  font-size: 13px;
+  color: var(--primary);
+}
+
+.update-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.update-btn {
+  border: none;
+  background: var(--primary);
+  color: #fff;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.update-dismiss {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
 /* 对话滚动区 */
 .chat-area {
   flex: 1 1 auto;
